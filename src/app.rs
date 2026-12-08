@@ -14,6 +14,7 @@ use crate::{
     claude::{self, Pending},
     config,
     pet::Pet,
+    settings::{self, Settings},
     theme, vault,
     voice::{self, Speech},
 };
@@ -24,6 +25,8 @@ pub const BUBBLE: [f32; 2] = [120.0, 136.0];
 pub const CARD: [f32; 2] = [640.0, 190.0];
 /// Carte ouverte, avec conversation.
 const CHAT: [f32; 2] = [640.0, 560.0];
+/// Carte ouverte sur les réglages.
+const SETTINGS: [f32; 2] = [640.0, 660.0];
 
 /// Marge entre la fenêtre et les bords de l'écran.
 const MARGIN: f32 = 8.0;
@@ -59,6 +62,8 @@ pub struct App {
     /// Lecture à voix haute en cours ; l'abandonner coupe la voix.
     speech: Option<Speech>,
     pet: Pet,
+    /// Écran des réglages ouvert (brouillon en cours).
+    settings: Option<Settings>,
 }
 
 impl App {
@@ -191,10 +196,14 @@ impl App {
     /// Ajuste taille et position. La carte s'ouvre collée à la bulle (coins bas-droite
     /// alignés) sans sortir de l'écran ; au départ, la bulle se met en bas à droite.
     fn place(&mut self, ctx: &egui::Context) {
-        let size: egui::Vec2 = match (self.expanded, self.turns.is_empty()) {
-            (false, _) => BUBBLE.into(),
-            (true, true) => CARD.into(),
-            (true, false) => CHAT.into(),
+        let size: egui::Vec2 = if !self.expanded {
+            BUBBLE.into()
+        } else if self.settings.is_some() {
+            SETTINGS.into()
+        } else if self.turns.is_empty() {
+            CARD.into()
+        } else {
+            CHAT.into()
         };
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
 
@@ -274,6 +283,16 @@ impl App {
         }
     }
 
+    fn open_settings(&mut self, ctx: &egui::Context) {
+        self.settings = Some(Settings::load());
+        self.set_expanded(ctx, true);
+    }
+
+    fn close_settings(&mut self, ctx: &egui::Context) {
+        self.settings = None;
+        self.place(ctx);
+    }
+
     fn new_conversation(&mut self, ctx: &egui::Context) {
         self.turns.clear();
         self.session = None;
@@ -333,6 +352,12 @@ impl App {
                     ui.set_width(ui.available_width());
                     self.header(ui);
                     ui.add_space(14.0);
+                    if let Some(s) = &mut self.settings {
+                        if s.show(ui) {
+                            self.close_settings(&ctx);
+                        }
+                        return;
+                    }
                     if !self.turns.is_empty() {
                         self.conversation(ui);
                     }
@@ -351,6 +376,7 @@ impl App {
     fn header(&mut self, ui: &mut egui::Ui) {
         let mood = self.mood();
         let mut toggle_pin = false;
+        let mut open_settings = false;
         ui.horizontal(|ui| {
             avatar::draw(
                 ui,
@@ -386,6 +412,11 @@ impl App {
                 );
                 ui.add_space(14.0);
                 toggle_pin = pin_chip(ui, self.pinned).clicked();
+                if self.settings.is_none() {
+                    open_settings = settings::chip(ui, "Réglages", false)
+                        .on_hover_text("Modèle, coffre, brief, voix (Ctrl+,)")
+                        .clicked();
+                }
                 // l'heure change au plus tard dans une minute
                 let secs = 60 - u64::from(chrono::Timelike::second(&now));
                 ui.ctx()
@@ -394,6 +425,9 @@ impl App {
         });
         if toggle_pin {
             self.set_pinned(&ui.ctx().clone(), !self.pinned);
+        }
+        if open_settings {
+            self.open_settings(&ui.ctx().clone());
         }
     }
 
@@ -483,6 +517,7 @@ impl App {
                 ("Ctrl N", "Nouvelle"),
                 ("Ctrl B", "Brief"),
                 ("Ctrl H", "Masquer"),
+                ("Ctrl ,", "Réglages"),
                 ("Échap", "Réduire"),
             ]
         };
@@ -508,24 +543,12 @@ fn tile(fill: egui::Color32, stroke: egui::Color32) -> egui::Frame {
 
 /// Pastille « Au premier plan » : allumée (accent) quand la mascotte est épinglée.
 fn pin_chip(ui: &mut egui::Ui, pinned: bool) -> egui::Response {
-    let (fill, stroke, text) = if pinned {
-        (theme::ACCENT.gamma_multiply(0.22), theme::ACCENT, theme::TEXT)
-    } else {
-        (theme::TILE, theme::BORDER, theme::SOFT)
-    };
     let label = if pinned {
         "● Au premier plan"
     } else {
         "○ Au premier plan"
     };
-    ui.add(
-        egui::Button::new(RichText::new(label).size(12.0).color(text))
-            .fill(fill)
-            .stroke(egui::Stroke::new(1.0, stroke))
-            .corner_radius(10.0),
-    )
-    .on_hover_text("Épingler par-dessus toutes les fenêtres (Ctrl+P)")
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
+    settings::chip(ui, label, pinned).on_hover_text("Épingler par-dessus toutes les fenêtres (Ctrl+P)")
 }
 
 /// Touche de clavier dessinée, comme les invites de bouton des menus de console.
@@ -588,6 +611,9 @@ impl eframe::App for App {
         if shortcut(Key::B) && self.brief.is_none() {
             self.start_brief();
         }
+        if shortcut(Key::Comma) && self.settings.is_none() {
+            self.open_settings(&ctx);
+        }
         if shortcut(Key::H) {
             self.speech = None;
             self.hide(&ctx);
@@ -595,7 +621,9 @@ impl eframe::App for App {
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             // dans l'ordre : annuler la question, couper la voix, réduire
-            if let Some(pending) = &self.pending {
+            if self.settings.is_some() {
+                self.close_settings(&ctx);
+            } else if let Some(pending) = &self.pending {
                 pending.cancel();
             } else if self.speech.is_some() {
                 self.speech = None;

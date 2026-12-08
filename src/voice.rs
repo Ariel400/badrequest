@@ -33,7 +33,11 @@ impl Speech {
 
 /// Lit `text` à voix haute si une voix est configurée. Renvoie la lecture en cours.
 pub fn say(text: &str) -> Option<Speech> {
-    let cmd = config::read("voice")?;
+    say_with(&config::read("voice")?, text)
+}
+
+/// Lit `text` avec la commande `cmd` (utilisé aussi pour essayer une voix).
+pub fn say_with(cmd: &str, text: &str) -> Option<Speech> {
     let cmd = cmd.trim();
     if cmd.is_empty() || text.trim().is_empty() {
         return None;

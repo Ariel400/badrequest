@@ -10,6 +10,7 @@ mod claude;
 mod config;
 mod instance;
 mod pet;
+mod settings;
 mod theme;
 mod vault;
 mod voice;

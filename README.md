@@ -95,6 +95,7 @@ Désinstallation : `./install.sh --uninstall`.
 | `Ctrl+Entrée` | Pose la question à Claude |
 | `Ctrl+N` | Nouvelle conversation |
 | `Ctrl+P` ou pastille « Au premier plan » | Épingle la mascotte par-dessus toutes les fenêtres, ou la détache (choix mémorisé) |
+| `Ctrl+,` ou pastille « Réglages » | Ouvre les réglages : modèle Claude, coffre, heure du brief, projets, voix (`Ctrl+S` enregistre, `Échap` annule) |
 | `Ctrl+H` | Masque la mascotte ; `Super+I` la fait revenir |
 | `Ctrl+B` | Lance le brief tout de suite |
 
@@ -104,6 +105,8 @@ Depuis un terminal : `badrequest --brief` prépare le brief, l'affiche, l'enregi
 
 ### Configuration
 
+Tout se règle dans l'application : pastille **Réglages** de la carte (ou `Ctrl+,`).
+
 Le coffre Obsidian est cherché, dans cet ordre :
 
 1. la variable d'environnement `VAULT_DIR` ;
@@ -111,7 +114,7 @@ Le coffre Obsidian est cherché, dans cet ordre :
    `./install.sh --vault "/chemin/vers/mon coffre"` ;
 3. `~/Documents/Obsidian Vault`.
 
-Les préférences sont de petits fichiers texte dans `~/.config/badrequest/` :
+Les réglages sont enregistrés dans de petits fichiers texte, modifiables aussi à la main, dans `~/.config/badrequest/` :
 
 | Fichier | Contenu | Rôle |
 | --- | --- | --- |
@@ -152,6 +155,7 @@ src/
 ├── pet.rs       vie de la bulle : inactivité, balades, scénarios
 ├── claude.rs    appel de `claude -p` en arrière-plan (questions et brief)
 ├── brief.rs     brief du matin : consigne, horaire, enregistrement, résumé parlé
+├── settings.rs  écran des réglages de la carte
 ├── voice.rs     lecture à voix haute via la commande configurée
 ├── config.rs    préférences dans ~/.config/badrequest
 ├── vault.rs     coffre Obsidian et écriture dans l'Inbox
