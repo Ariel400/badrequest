@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Compile et installe Badrequest pour l'utilisateur courant :
+# Compile et installe Badrequest pour l'utilisateur courant, sur n'importe quel bureau Linux :
 #   - binaire dans ~/.local/bin/badrequest
-#   - icône et lanceur dans le menu des applications
-#   - démarrage automatique à la connexion (en bulle)
-#   - raccourci GNOME Super+I (si gsettings est disponible)
+#   - icône et lanceur dans le menu des applications (standard freedesktop)
+#   - démarrage automatique à la connexion, en bulle (XDG autostart)
+#   - raccourci Super+I configuré automatiquement sous GNOME et XFCE ;
+#     ailleurs (KDE, Cinnamon, i3, Sway, Hyprland…), le script affiche quoi ajouter.
 #
 # Usage : ./install.sh                  installe ou met à jour
 #         ./install.sh --vault <chemin>  idem, en indiquant le coffre Obsidian
@@ -15,24 +16,76 @@ AUTOSTART="$HOME/.config/autostart/badrequest.desktop"
 LAUNCHER="$HOME/.local/share/applications/badrequest.desktop"
 ICONS="$HOME/.local/share/icons/hicolor"
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/badrequest"
-KEYS=org.gnome.settings-daemon.plugins.media-keys
-KEY_PATH=/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/badrequest/
-KEY_SCHEMA="$KEYS.custom-keybinding:$KEY_PATH"
+DESKTOP="${XDG_CURRENT_DESKTOP:-}"
+DESKTOP="${DESKTOP,,}"
 
-has_gnome_keys() { command -v gsettings >/dev/null && gsettings list-keys "$KEYS" >/dev/null 2>&1; }
+GNOME_KEYS=org.gnome.settings-daemon.plugins.media-keys
+GNOME_PATH=/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/badrequest/
+GNOME_SCHEMA="$GNOME_KEYS.custom-keybinding:$GNOME_PATH"
+XFCE_PROP='/commands/custom/<Super>i'
 
-# Liste des raccourcis personnalisés, avec ou sans le nôtre (python pour manipuler la liste proprement).
-edit_keybindings() { # add|remove
+# Bureaux qui utilisent les raccourcis de gnome-settings-daemon.
+is_gnome() {
+  [[ "$DESKTOP" =~ gnome|unity|budgie|pantheon ]] &&
+    command -v gsettings >/dev/null && gsettings list-keys "$GNOME_KEYS" >/dev/null 2>&1
+}
+is_xfce() { [[ "$DESKTOP" == *xfce* ]] && command -v xfconf-query >/dev/null; }
+# Gestionnaires en tuiles : pas de démarrage XDG ni de raccourcis graphiques.
+is_tiling() { [[ "$DESKTOP" =~ sway|i3|hyprland|river|bspwm|niri ]] || [[ -z "$DESKTOP" ]]; }
+
+# Liste des raccourcis GNOME personnalisés, avec ou sans le nôtre.
+gnome_keybindings() { # add|remove
   local current new
-  current=$(gsettings get "$KEYS" custom-keybindings)
+  current=$(gsettings get "$GNOME_KEYS" custom-keybindings)
   new=$(python3 -I -c '
 import ast, sys
 cur = sys.argv[1].removeprefix("@as ")
 items = ast.literal_eval(cur) if cur.strip() else []
 path, op = sys.argv[2], sys.argv[3]
 items = [i for i in items if i != path] + ([path] if op == "add" else [])
-print(str(items))' "$current" "$KEY_PATH" "$1")
-  gsettings set "$KEYS" custom-keybindings "$new"
+print(str(items))' "$current" "$GNOME_PATH" "$1")
+  gsettings set "$GNOME_KEYS" custom-keybindings "$new"
+}
+
+setup_shortcut() {
+  if is_gnome; then
+    gnome_keybindings add
+    gsettings set "$GNOME_SCHEMA" name 'Badrequest'
+    gsettings set "$GNOME_SCHEMA" command "$BIN"
+    gsettings set "$GNOME_SCHEMA" binding '<Super>i'
+    echo "Raccourci Super+I configuré (GNOME)."
+  elif is_xfce; then
+    xfconf-query -c xfce4-keyboard-shortcuts -p "$XFCE_PROP" -n -t string -s "$BIN"
+    echo "Raccourci Super+I configuré (XFCE)."
+  else
+    cat <<EOF
+
+Raccourci clavier : à ajouter à la main pour ton bureau ($DESKTOP), avec la commande
+  $BIN
+  - KDE Plasma     : Configuration > Clavier > Raccourcis > Ajouter une commande
+  - Cinnamon, MATE : Clavier > Raccourcis > Raccourcis personnalisés
+  - i3 / Sway      : bindsym \$mod+i exec $BIN
+  - Hyprland       : bind = SUPER, I, exec, $BIN
+EOF
+  fi
+  if is_tiling; then
+    cat <<EOF
+
+Démarrage automatique : ton gestionnaire ne lit peut-être pas ~/.config/autostart.
+Ajoute dans sa configuration :
+  - i3 / Sway      : exec $BIN --bubble
+  - Hyprland       : exec-once = $BIN --bubble
+EOF
+  fi
+}
+
+remove_shortcut() {
+  if is_gnome; then
+    gnome_keybindings remove
+    gsettings reset-recursively "$GNOME_SCHEMA" 2>/dev/null || true
+  elif is_xfce; then
+    xfconf-query -c xfce4-keyboard-shortcuts -p "$XFCE_PROP" -r 2>/dev/null || true
+  fi
 }
 
 VAULT=""
@@ -50,14 +103,12 @@ if [[ "${1:-}" == "--uninstall" ]]; then
   pkill -x badrequest 2>/dev/null || true
   rm -f "$BIN" "$AUTOSTART" "$LAUNCHER" "$ICONS/scalable/apps/badrequest.svg" "$ICONS/256x256/apps/badrequest.png"
   rm -rf "$CONFIG"
-  if has_gnome_keys; then
-    edit_keybindings remove
-    gsettings reset-recursively "$KEY_SCHEMA" 2>/dev/null || true
-  fi
+  remove_shortcut
   echo "Badrequest désinstallé."
   exit 0
 fi
 
+command -v cargo >/dev/null || { echo "Rust est requis : https://rustup.rs" >&2; exit 1; }
 cd "$(dirname "$0")"
 cargo build --release
 
@@ -76,16 +127,11 @@ mkdir -p "$(dirname "$LAUNCHER")" "$(dirname "$AUTOSTART")"
 sed "s|@BIN@|$BIN|" assets/badrequest.desktop > "$LAUNCHER"
 sed "s|@BIN@|$BIN|" assets/badrequest-autostart.desktop > "$AUTOSTART"
 
-if has_gnome_keys; then
-  edit_keybindings add
-  gsettings set "$KEY_SCHEMA" name 'Badrequest'
-  gsettings set "$KEY_SCHEMA" command "$BIN"
-  gsettings set "$KEY_SCHEMA" binding '<Super>i'
-  echo "Raccourci Super+I configuré."
-fi
+setup_shortcut
 
-# relance la nouvelle version
+# relance la nouvelle version, détachée du terminal
 pkill -x badrequest 2>/dev/null || true
 sleep 0.5
 setsid -f "$BIN" --bubble >/dev/null 2>&1
 echo "Badrequest installé dans $BIN et lancé."
+command -v claude >/dev/null || echo "Note : la commande 'claude' est introuvable ; l'assistant sera indisponible (la capture marche)."

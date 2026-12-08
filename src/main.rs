@@ -21,10 +21,7 @@ fn main() -> eframe::Result {
         Role::Primary(listener) => listener,
     };
 
-    // GNOME sous Wayland ignore « toujours au premier plan » et la position des fenêtres :
-    // on passe par XWayland, où les deux fonctionnent.
-    // SAFETY: appelé au démarrage, avant la création du moindre thread.
-    unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
+    prefer_x11();
 
     let expanded = !std::env::args().any(|a| a == "--bubble");
     let mut viewport = egui::ViewportBuilder::default();
@@ -41,7 +38,9 @@ fn main() -> eframe::Result {
             .with_transparent(true)
             .with_resizable(false)
             .with_taskbar(false)
-            .with_always_on_top(),
+            .with_always_on_top()
+            // fenêtre « utilitaire » : les gestionnaires en tuiles (i3, bspwm…) la laissent flotter
+            .with_window_type(egui::X11WindowType::Utility),
         centered: true, // permet de déduire les bords de l'écran (voir App::init)
         ..Default::default()
     };
@@ -56,6 +55,18 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+/// Sous Wayland, une application ne peut ni rester au premier plan ni choisir sa position
+/// (protocole voulu ainsi). Si XWayland est disponible (`DISPLAY` défini), on passe par lui ;
+/// sinon on reste en Wayland natif : tout marche, mais la bulle ne flotte plus au-dessus
+/// des autres fenêtres et ne se promène pas.
+fn prefer_x11() {
+    let has_x = std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty());
+    if has_x && std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        // SAFETY: appelé au démarrage, avant la création du moindre thread.
+        unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
+    }
 }
 
 #[cfg(test)]

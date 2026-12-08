@@ -33,12 +33,34 @@ Quand tu ne t'en sers pas, ses jambes poussent et il part se balader.
 
 ## Prérequis
 
-- Linux avec un bureau **GNOME** (testé sous Ubuntu, Wayland via XWayland). Autres bureaux :
-  tout fonctionne sauf la création automatique du raccourci clavier.
+- Linux, n'importe quelle distribution et n'importe quel bureau (voir la compatibilité
+  ci-dessous), en session X11 ou Wayland.
 - [Rust](https://rustup.rs) 1.88 ou plus récent.
 - Un coffre [Obsidian](https://obsidian.md) (par défaut `~/Documents/Obsidian Vault`).
 - Pour l'assistant : [Claude Code](https://docs.claude.com/claude-code) installé et connecté
   (la commande `claude` doit être dans le `PATH`). Sans lui, la capture marche quand même.
+
+### Compatibilité
+
+Le binaire ne dépend que de bibliothèques présentes sur tout bureau Linux. Ce qui varie
+d'un bureau à l'autre, c'est ce que le script d'installation peut configurer tout seul :
+
+| Bureau | Bulle flottante | Démarrage auto | Raccourci `Super+I` |
+| --- | --- | --- | --- |
+| GNOME, Ubuntu, Budgie, Pantheon | ✅ | ✅ | ✅ automatique |
+| XFCE | ✅ | ✅ | ✅ automatique |
+| KDE Plasma, Cinnamon, MATE, LXQt | ✅ | ✅ | à ajouter dans les réglages (le script indique la commande) |
+| i3, Sway, Hyprland, bspwm… | ✅ (fenêtre « utilitaire », reste flottante) | une ligne `exec` à ajouter (indiquée) | une ligne à ajouter (indiquée) |
+
+Testé sous Ubuntu (GNOME, Wayland). Les autres bureaux suivent les standards freedesktop
+(`.desktop`, XDG autostart, thème d'icônes hicolor) mais n'ont pas été essayés.
+
+- **Session Wayland** : Badrequest passe par XWayland quand il est disponible, car Wayland
+  ne permet pas à une application de rester au premier plan ni de choisir sa position.
+  Sans XWayland, il démarre en Wayland natif : tout marche, sauf que la bulle ne reste
+  pas au-dessus des autres fenêtres et ne se promène pas.
+- **X11 sans compositeur** (i3 nu, XFCE avec la composition désactivée) : la transparence
+  n'existe pas, la bulle a donc un fond noir. Active un compositeur (`picom`) pour l'éviter.
 
 ## Installation
 
@@ -107,9 +129,9 @@ src/
 Construit avec [egui / eframe](https://github.com/emilk/egui) et
 [egui_commonmark](https://github.com/lampsitter/egui_commonmark).
 
-**Pourquoi XWayland ?** Sous Wayland, GNOME ne laisse pas une application rester au premier
-plan ni choisir sa position. Badrequest force donc le backend X11 (XWayland), où les deux
-fonctionnent.
+**Pourquoi XWayland ?** Sous Wayland, aucune application ne peut rester au premier plan ni
+choisir sa position. Badrequest préfère donc XWayland quand il existe, et se replie sur
+Wayland natif sinon (voir Compatibilité).
 
 ## Développement
 
@@ -126,7 +148,7 @@ La CI GitHub Actions vérifie le format, clippy et les tests à chaque push.
 - Les balades restent dans l'écran où il se trouve, en supposant des écrans de même taille
   côte à côte. Avec des écrans de tailles différentes, il peut déborder.
 - L'icône de la fenêtre elle-même n'est pas appliquée sous XWayland (celle du menu, oui).
-- Le raccourci clavier n'est configuré automatiquement que sous GNOME.
+- Le raccourci clavier n'est configuré automatiquement que sous GNOME et XFCE.
 
 ## Licence
 
