@@ -1,4 +1,8 @@
+<p align="center"><img src="assets/badrequest.svg" width="120" alt="Badrequest"></p>
+
 # Badrequest
+
+[![CI](https://github.com/Ariel400/badrequest/actions/workflows/ci.yml/badge.svg)](https://github.com/Ariel400/badrequest/actions/workflows/ci.yml)
 
 **Un compagnon de bureau pour Obsidian.** Une petite bulle cartoon qui vit sur ton écran :
 un raccourci, tu tapes une idée, elle atterrit dans ton Inbox. Ou tu poses une question,
@@ -44,8 +48,14 @@ cd badrequest
 ./install.sh
 ```
 
-Le script compile, installe le binaire dans `~/.local/bin/badrequest`, ajoute le démarrage
-automatique et le raccourci `Super+I`, puis lance Badrequest.
+Le script :
+
+- compile et installe le binaire dans `~/.local/bin/badrequest` ;
+- installe l'icône et un lanceur dans le menu des applications ;
+- ajoute le **démarrage automatique en arrière-plan** à la connexion (replié en bulle,
+  3 s après l'ouverture de session) ;
+- configure le raccourci `Super+I` (GNOME) ;
+- relance Badrequest.
 
 Désinstallation : `./install.sh --uninstall`.
 

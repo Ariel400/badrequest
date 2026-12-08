@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Compile et installe Badrequest pour l'utilisateur courant :
 #   - binaire dans ~/.local/bin/badrequest
+#   - icône et lanceur dans le menu des applications
 #   - démarrage automatique à la connexion (en bulle)
 #   - raccourci GNOME Super+I (si gsettings est disponible)
 #
@@ -10,6 +11,8 @@ set -euo pipefail
 
 BIN="$HOME/.local/bin/badrequest"
 AUTOSTART="$HOME/.config/autostart/badrequest.desktop"
+LAUNCHER="$HOME/.local/share/applications/badrequest.desktop"
+ICONS="$HOME/.local/share/icons/hicolor"
 KEYS=org.gnome.settings-daemon.plugins.media-keys
 KEY_PATH=/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/badrequest/
 KEY_SCHEMA="$KEYS.custom-keybinding:$KEY_PATH"
@@ -32,7 +35,7 @@ print(str(items))' "$current" "$KEY_PATH" "$1")
 
 if [[ "${1:-}" == "--uninstall" ]]; then
   pkill -x badrequest 2>/dev/null || true
-  rm -f "$BIN" "$AUTOSTART"
+  rm -f "$BIN" "$AUTOSTART" "$LAUNCHER" "$ICONS/scalable/apps/badrequest.svg" "$ICONS/256x256/apps/badrequest.png"
   if has_gnome_keys; then
     edit_keybindings remove
     gsettings reset-recursively "$KEY_SCHEMA" 2>/dev/null || true
@@ -45,8 +48,13 @@ cd "$(dirname "$0")"
 cargo build --release
 install -Dm755 target/release/badrequest "$BIN"
 
-mkdir -p "$(dirname "$AUTOSTART")"
-sed "s|@BIN@|$BIN|" assets/badrequest.desktop > "$AUTOSTART"
+install -Dm644 assets/badrequest.svg "$ICONS/scalable/apps/badrequest.svg"
+install -Dm644 assets/badrequest.png "$ICONS/256x256/apps/badrequest.png"
+gtk-update-icon-cache -q "$ICONS" 2>/dev/null || true
+
+mkdir -p "$(dirname "$LAUNCHER")" "$(dirname "$AUTOSTART")"
+sed "s|@BIN@|$BIN|" assets/badrequest.desktop > "$LAUNCHER"
+sed "s|@BIN@|$BIN|" assets/badrequest-autostart.desktop > "$AUTOSTART"
 
 if has_gnome_keys; then
   edit_keybindings add

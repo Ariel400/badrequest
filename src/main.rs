@@ -27,8 +27,13 @@ fn main() -> eframe::Result {
     unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
 
     let expanded = !std::env::args().any(|a| a == "--bubble");
+    let mut viewport = egui::ViewportBuilder::default();
+    // l'icône est embarquée dans le binaire ; si elle ne se décode pas, on garde celle par défaut
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/badrequest.png")) {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
+        viewport: viewport
             .with_title("Badrequest")
             .with_app_id("badrequest")
             .with_inner_size(if expanded { app::CARD } else { app::BUBBLE })
@@ -50,4 +55,13 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn embedded_icon_decodes() {
+        let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/badrequest.png")).unwrap();
+        assert_eq!((icon.width, icon.height), (256, 256));
+    }
 }

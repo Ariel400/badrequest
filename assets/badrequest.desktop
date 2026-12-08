@@ -1,8 +1,11 @@
 [Desktop Entry]
 Type=Application
 Name=Badrequest
-Comment=Inbox Obsidian et assistant Claude
-Exec=@BIN@ --bubble
+GenericName=Assistant Obsidian
+Comment=Capture rapide dans l'Inbox Obsidian et assistant Claude
+Exec=@BIN@
+Icon=badrequest
 Terminal=false
-NoDisplay=true
-X-GNOME-Autostart-enabled=true
+Categories=Utility;
+Keywords=obsidian;inbox;notes;assistant;claude;
+StartupWMClass=badrequest

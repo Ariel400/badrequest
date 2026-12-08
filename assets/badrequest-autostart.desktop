@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Badrequest
+Comment=Lance Badrequest en arrière-plan, replié en bulle
+Exec=@BIN@ --bubble
+Icon=badrequest
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=3
