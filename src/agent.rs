@@ -7,6 +7,7 @@
 use std::{
     io::{Read, Write},
     os::unix::process::CommandExt as _,
+    path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{
         Arc,
@@ -106,23 +107,36 @@ fn spawn_claude(prompt: String, args: Vec<String>, timeout: Duration) -> Pending
     cmd.args(["-p", &prompt, "--output-format", "json"])
         .args(model_args(config::read("model").as_deref()))
         .args(&args);
-    spawn(cmd, None, timeout, parse_reply)
+    spawn(cmd, vault::dir(), None, timeout, parse_reply)
 }
 
 fn spawn_command(line: String, prompt: String, timeout: Duration) -> Pending {
     let mut cmd = Command::new("sh");
     cmd.args(["-c", &line]);
-    spawn(cmd, Some(prompt), timeout, parse_text)
+    spawn(cmd, vault::dir(), Some(prompt), timeout, parse_text)
 }
 
-/// Lance `cmd` dans le coffre (et dans son propre groupe de processus, pour pouvoir
+/// Lance `cmd` dans le dossier `dir`, le coffre (et dans son propre groupe de processus, pour pouvoir
 /// arrêter aussi ce qu'il lance), en lui donnant `input` sur l'entrée standard.
-fn spawn(mut cmd: Command, input: Option<String>, timeout: Duration, parse: fn(&str) -> Reply) -> Pending {
+fn spawn(
+    mut cmd: Command,
+    dir: PathBuf,
+    input: Option<String>,
+    timeout: Duration,
+    parse: fn(&str) -> Reply,
+) -> Pending {
     let (tx, rx) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     let stop = cancel.clone();
     thread::spawn(move || {
-        cmd.current_dir(vault::dir())
+        if !dir.is_dir() {
+            let _ = tx.send(Err(format!(
+                "Coffre introuvable : {} (voir Réglages)",
+                dir.display()
+            )));
+            return;
+        }
+        cmd.current_dir(dir)
             .stdin(if input.is_some() {
                 Stdio::piped()
             } else {
@@ -291,7 +305,24 @@ mod tests {
 
     #[test]
     fn command_gets_the_prompt_on_stdin() {
-        let p = spawn_command("tr a-z A-Z".into(), "bonjour".into(), TIMEOUT);
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "tr a-z A-Z"]);
+        let p = spawn(cmd, "/".into(), Some("bonjour".into()), TIMEOUT, parse_text);
         assert_eq!(p.rx.recv().unwrap().unwrap().0, "BONJOUR");
+        let missing = spawn(
+            Command::new("true"),
+            "/nulle/part".into(),
+            None,
+            TIMEOUT,
+            parse_text,
+        );
+        assert!(
+            missing
+                .rx
+                .recv()
+                .unwrap()
+                .unwrap_err()
+                .starts_with("Coffre introuvable")
+        );
     }
 }
