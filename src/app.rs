@@ -11,6 +11,7 @@ use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use crate::{
     avatar::{self, Limbs, Mood},
     claude::{self, Pending},
+    config,
     pet::Pet,
     theme, vault,
 };
@@ -43,15 +44,41 @@ pub struct App {
     placed: bool,
     /// Levé par une seconde instance (raccourci clavier) : il faut s'ouvrir.
     wake: Arc<AtomicBool>,
+    /// Au premier plan, par-dessus toutes les fenêtres (préférence mémorisée).
+    pinned: bool,
+    /// Masqué avec Ctrl+H ; réapparaît avec le raccourci global (Super+I).
+    hidden: bool,
     pet: Pet,
 }
 
 impl App {
-    pub fn new(expanded: bool) -> Self {
+    pub fn new(expanded: bool, pinned: bool) -> Self {
         Self {
             expanded,
+            pinned,
             ..Default::default()
         }
+    }
+
+    /// Épingle (au-dessus de tout) ou détache la mascotte, et mémorise le choix.
+    fn set_pinned(&mut self, ctx: &egui::Context, on: bool) {
+        self.pinned = on;
+        let level = if on {
+            egui::WindowLevel::AlwaysOnTop
+        } else {
+            egui::WindowLevel::Normal
+        };
+        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level));
+        if let Err(e) = config::set_pinned(on) {
+            self.error = Some(format!("Préférence non enregistrée : {e}"));
+        }
+    }
+
+    /// Retire la mascotte de l'écran ; le raccourci global la fait revenir.
+    fn hide(&mut self, ctx: &egui::Context) {
+        self.set_expanded(ctx, false);
+        self.hidden = true;
+        ctx.send_viewport_cmd(ViewportCommand::Visible(false));
     }
 
     pub fn wake_flag(&self) -> Arc<AtomicBool> {
@@ -90,6 +117,9 @@ impl App {
         self.pet
             .set_screen(egui::Rect::from_center_size(outer.center(), monitor));
         self.place(ctx);
+        // le niveau demandé à la création est ignoré par certains gestionnaires (fenêtre pas
+        // encore affichée) : on le redemande maintenant qu'elle l'est
+        self.set_pinned(ctx, self.pinned);
     }
 
     /// Ajuste taille et position. La carte s'ouvre collée à la bulle (coins bas-droite
@@ -252,8 +282,9 @@ impl App {
     }
 
     /// En-tête façon barre de console : avatar, nom, état avec pastille, heure à droite.
-    fn header(&self, ui: &mut egui::Ui) {
+    fn header(&mut self, ui: &mut egui::Ui) {
         let mood = self.mood();
+        let mut toggle_pin = false;
         ui.horizontal(|ui| {
             avatar::draw(
                 ui,
@@ -287,12 +318,17 @@ impl App {
                         .size(15.0)
                         .color(theme::SOFT),
                 );
+                ui.add_space(14.0);
+                toggle_pin = pin_chip(ui, self.pinned).clicked();
                 // l'heure change au plus tard dans une minute
                 let secs = 60 - u64::from(chrono::Timelike::second(&now));
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_secs(secs));
             });
         });
+        if toggle_pin {
+            self.set_pinned(&ui.ctx().clone(), !self.pinned);
+        }
     }
 
     fn conversation(&mut self, ui: &mut egui::Ui) {
@@ -379,6 +415,7 @@ impl App {
                 ("Entrée", "Noter"),
                 ("Ctrl ⏎", "Demander"),
                 ("Ctrl N", "Nouvelle"),
+                ("Ctrl H", "Masquer"),
                 ("Échap", "Réduire"),
             ]
         };
@@ -400,6 +437,28 @@ fn tile(fill: egui::Color32, stroke: egui::Color32) -> egui::Frame {
         .stroke(egui::Stroke::new(1.0, stroke))
         .corner_radius(12.0)
         .inner_margin(egui::Margin::symmetric(14, 12))
+}
+
+/// Pastille « Au premier plan » : allumée (accent) quand la mascotte est épinglée.
+fn pin_chip(ui: &mut egui::Ui, pinned: bool) -> egui::Response {
+    let (fill, stroke, text) = if pinned {
+        (theme::ACCENT.gamma_multiply(0.22), theme::ACCENT, theme::TEXT)
+    } else {
+        (theme::TILE, theme::BORDER, theme::SOFT)
+    };
+    let label = if pinned {
+        "● Au premier plan"
+    } else {
+        "○ Au premier plan"
+    };
+    ui.add(
+        egui::Button::new(RichText::new(label).size(12.0).color(text))
+            .fill(fill)
+            .stroke(egui::Stroke::new(1.0, stroke))
+            .corner_radius(10.0),
+    )
+    .on_hover_text("Épingler par-dessus toutes les fenêtres (Ctrl+P)")
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Touche de clavier dessinée, comme les invites de bouton des menus de console.
@@ -432,7 +491,14 @@ impl eframe::App for App {
             self.pet.touch(ctx.input(|i| i.time));
         }
         if self.wake.swap(false, Ordering::Relaxed) {
+            if self.hidden {
+                self.hidden = false;
+                ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+            }
             self.set_expanded(&ctx, true);
+        }
+        if self.hidden {
+            return; // rien à dessiner ni à animer tant qu'il est masqué
         }
         self.poll(&ctx);
 
@@ -442,6 +508,13 @@ impl eframe::App for App {
         }
         if shortcut(Key::N) && self.pending.is_none() {
             self.new_conversation(&ctx);
+        }
+        if shortcut(Key::P) {
+            self.set_pinned(&ctx, !self.pinned);
+        }
+        if shortcut(Key::H) {
+            self.hide(&ctx);
+            return;
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             match &self.pending {

@@ -90,6 +90,8 @@ Désinstallation : `./install.sh --uninstall`.
 | `Entrée` | Ajoute la ligne à `Inbox.md` |
 | `Ctrl+Entrée` | Pose la question à Claude |
 | `Ctrl+N` | Nouvelle conversation |
+| `Ctrl+P` ou pastille « Au premier plan » | Épingle la mascotte par-dessus toutes les fenêtres, ou la détache (choix mémorisé) |
+| `Ctrl+H` | Masque la mascotte ; `Super+I` la fait revenir |
 | `Échap` | Annule la question en cours, sinon replie en bulle (la conversation est gardée) |
 | `Ctrl+Q` | Quitte |
 
@@ -101,6 +103,9 @@ Le coffre Obsidian est cherché, dans cet ordre :
 2. le fichier `~/.config/badrequest/vault` (une ligne : le chemin), écrit par
    `./install.sh --vault "/chemin/vers/mon coffre"` ;
 3. `~/Documents/Obsidian Vault`.
+
+Les préférences modifiées depuis l'interface (comme l'épinglage) sont enregistrées dans
+`~/.config/badrequest/`.
 
 Si Claude ne répond pas en 3 minutes, la question est abandonnée ; `Échap` l'annule avant.
 

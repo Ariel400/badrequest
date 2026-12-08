@@ -6,6 +6,7 @@
 mod app;
 mod avatar;
 mod claude;
+mod config;
 mod instance;
 mod pet;
 mod theme;
@@ -24,6 +25,7 @@ fn main() -> eframe::Result {
     prefer_x11();
 
     let expanded = !std::env::args().any(|a| a == "--bubble");
+    let pinned = config::pinned();
     let mut viewport = egui::ViewportBuilder::default();
     // l'icône est embarquée dans le binaire ; si elle ne se décode pas, on garde celle par défaut
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/badrequest.png")) {
@@ -38,7 +40,11 @@ fn main() -> eframe::Result {
             .with_transparent(true)
             .with_resizable(false)
             .with_taskbar(false)
-            .with_always_on_top()
+            .with_window_level(if pinned {
+                egui::WindowLevel::AlwaysOnTop
+            } else {
+                egui::WindowLevel::Normal
+            })
             // fenêtre « utilitaire » : les gestionnaires en tuiles (i3, bspwm…) la laissent flotter
             .with_window_type(egui::X11WindowType::Utility),
         centered: true, // permet de déduire les bords de l'écran (voir App::init)
@@ -49,7 +55,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             theme::apply(&cc.egui_ctx);
-            let app = App::new(expanded);
+            let app = App::new(expanded, pinned);
             if let Some(listener) = listener {
                 instance::listen(listener, app.wake_flag(), cc.egui_ctx.clone());
             }

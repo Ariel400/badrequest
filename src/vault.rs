@@ -1,5 +1,7 @@
 //! Accès au coffre Obsidian : où il est, et comment on écrit dans l'Inbox.
 
+use crate::config;
+
 use std::{
     fs::OpenOptions,
     io::{self, Write},
@@ -12,15 +14,10 @@ use std::{
 ///    écrit par `install.sh --vault <chemin>` ;
 /// 3. `~/Documents/Obsidian Vault`.
 pub fn dir() -> PathBuf {
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config"))
-        .join("badrequest/vault");
     resolve(
         std::env::var_os("VAULT_DIR").map(PathBuf::from),
-        std::fs::read_to_string(config).ok(),
-        &home,
+        config::read("vault"),
+        &config::home(),
     )
 }
 
