@@ -3,10 +3,10 @@
 //!
 //! Usage : `badrequest` (ouvert) ou `badrequest --bubble` (replié, pour le démarrage auto).
 
+mod agent;
 mod app;
 mod avatar;
 mod brief;
-mod claude;
 mod config;
 mod instance;
 mod pet;
@@ -77,7 +77,7 @@ fn brief_now() {
     let today = chrono::Local::now().date_naive();
     let dirs = brief::project_dirs();
     eprintln!("Veille en cours (plusieurs minutes)…");
-    match claude::brief(brief::prompt(today, &dirs), dirs).rx.recv() {
+    match agent::brief(brief::prompt(today, &dirs), dirs).rx.recv() {
         Ok(Ok((text, _))) => {
             println!("{text}");
             match brief::save(today, &text) {

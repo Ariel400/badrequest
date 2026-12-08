@@ -33,7 +33,7 @@ Quand tu ne t'en sers pas, ses jambes poussent et il part se balader.
 - **Léger** : un seul binaire Rust, avatar dessiné en vectoriel (aucune image), et l'interface
   ne se redessine que quand une animation l'exige.
 
-![La carte ouverte](docs/card.png)
+![La carte ouverte et les réglages](docs/card.png)
 
 ## Prérequis
 
@@ -41,8 +41,14 @@ Quand tu ne t'en sers pas, ses jambes poussent et il part se balader.
   ci-dessous), en session X11 ou Wayland.
 - [Rust](https://rustup.rs) 1.88 ou plus récent.
 - Un coffre [Obsidian](https://obsidian.md) (par défaut `~/Documents/Obsidian Vault`).
-- Pour l'assistant : [Claude Code](https://docs.claude.com/claude-code) installé et connecté
-  (la commande `claude` doit être dans le `PATH`). Sans lui, la capture marche quand même.
+- Pour l'assistant, au choix (dans **Réglages**) :
+  - [Claude Code](https://docs.claude.com/claude-code) installé et connecté (par défaut) ;
+  - [Gemini CLI](https://github.com/google-gemini/gemini-cli) ou
+    [Codex](https://github.com/openai/codex) (modèles GPT), installés et connectés ;
+  - ou **n'importe quelle commande** qui lit la question sur son entrée standard et répond
+    sur sa sortie standard : `llm -m gpt-4o`, `ollama run llama3`, un script maison…
+
+  Sans assistant, la capture marche quand même.
 
 ### Compatibilité
 
@@ -92,10 +98,10 @@ Désinstallation : `./install.sh --uninstall`.
 | `Super+I` ou clic sur la bulle | Ouvre la carte |
 | Glisser la bulle | La déplace (elle se balade ensuite autour de ce point) |
 | `Entrée` | Ajoute la ligne à `Inbox.md` |
-| `Ctrl+Entrée` | Pose la question à Claude |
+| `Ctrl+Entrée` | Pose la question à l'assistant |
 | `Ctrl+N` | Nouvelle conversation |
 | `Ctrl+P` ou pastille « Au premier plan » | Épingle la mascotte par-dessus toutes les fenêtres, ou la détache (choix mémorisé) |
-| `Ctrl+,` ou pastille « Réglages » | Ouvre les réglages : modèle Claude, coffre, heure du brief, projets, voix (`Ctrl+S` enregistre, `Échap` annule) |
+| `Ctrl+,` ou pastille « Réglages » | Ouvre les réglages : assistant et modèle, coffre, heure du brief, projets, voix (`Ctrl+S` enregistre, `Échap` annule) |
 | `Ctrl+H` | Masque la mascotte ; `Super+I` la fait revenir |
 | `Ctrl+B` | Lance le brief tout de suite |
 
@@ -119,6 +125,7 @@ Les réglages sont enregistrés dans de petits fichiers texte, modifiables aussi
 | Fichier | Contenu | Rôle |
 | --- | --- | --- |
 | `vault` | un chemin | Coffre Obsidian (voir ci-dessus) |
+| `agent` | une commande | Assistant autre que Claude (Gemini, Codex, `llm`…). Vide : Claude Code |
 | `model` | `sonnet`, `opus`, `haiku` ou un nom complet | Modèle Claude des questions et du brief (`./install.sh --model …`). Absent : modèle par défaut de Claude Code |
 | `pinned` | `true` / `false` | Au premier plan ou non (modifié par `Ctrl+P`) |
 | `brief_hour` | `8` | Heure à partir de laquelle le brief du jour est lancé |
@@ -132,7 +139,7 @@ la voix rehaussée par ffmpeg pour un timbre plus jeune :
 piper --model ~/.local/share/piper/fr_FR-siwis-medium.onnx --output-raw | ffmpeg -loglevel quiet -f s16le -ar 22050 -ac 1 -i - -af "asetrate=27500,aresample=22050,atempo=0.85" -f wav - | pw-play -
 ```
 
-> **Le brief ne peut rien modifier** : Claude n'y a droit qu'à la lecture (coffre et dossiers
+> **Le brief ne peut rien modifier** avec Claude : il n'y a droit qu'à la lecture (coffre et dossiers
 > `projects`) et à la recherche web. C'est Badrequest qui enregistre le fichier du jour.
 > X (Twitter) demande une connexion : seules les publications publiques trouvées par la
 > recherche web peuvent apparaître.
@@ -143,7 +150,10 @@ Pour tirer le meilleur de l'assistant, place un `CLAUDE.md` à la racine du coff
 
 > **Permissions** : Claude est lancé avec `--permission-mode acceptEdits`. Il peut modifier
 > les fichiers du coffre sans demander (c'est ce qui permet à `matin` de trier l'Inbox),
-> mais ne peut exécuter aucune commande.
+> mais ne peut exécuter aucune commande. Avec une autre commande, ce sont ses propres
+> options qui décident (les modèles proposés pour Gemini et Codex autorisent la modification
+> des fichiers du coffre). Ces assistants n'ont pas de session : Badrequest leur renvoie la
+> conversation à chaque question, et le brief n'a accès au web que si l'outil sait chercher.
 
 ## Architecture
 
@@ -153,14 +163,14 @@ src/
 ├── app.rs       interface : bulle, carte, conversation, raccourcis
 ├── avatar.rs    dessin vectoriel de Badrequest et de ses poses
 ├── pet.rs       vie de la bulle : inactivité, balades, scénarios
-├── claude.rs    appel de `claude -p` en arrière-plan (questions et brief)
+├── agent.rs     appel de l'assistant en arrière-plan : `claude -p` ou une commande
+├── theme.rs     système de design : couleurs, mesures, composants partagés
 ├── brief.rs     brief du matin : consigne, horaire, enregistrement, résumé parlé
 ├── settings.rs  écran des réglages de la carte
 ├── voice.rs     lecture à voix haute via la commande configurée
 ├── config.rs    préférences dans ~/.config/badrequest
 ├── vault.rs     coffre Obsidian et écriture dans l'Inbox
 ├── instance.rs  instance unique via socket Unix
-└── theme.rs     palette
 ```
 
 Construit avec [egui / eframe](https://github.com/emilk/egui) et

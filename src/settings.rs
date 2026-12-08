@@ -1,11 +1,15 @@
-//! Écran « Réglages » de la carte : modèle, coffre, brief, projets, voix.
+//! Écran « Réglages » de la carte : assistant, coffre, brief, projets, voix.
 //! Chaque réglage reste un petit fichier de `~/.config/badrequest/` (voir `config`).
 
-use eframe::egui::{self, RichText};
+use eframe::egui::{self, Key, RichText};
 
-use crate::{brief, config, theme, vault, voice};
+use crate::{
+    agent, brief, config,
+    theme::{self, chip, section, text_field},
+    vault, voice,
+};
 
-/// Modèles proposés en un clic ; tout autre nom se tape dans le champ.
+/// Modèles Claude proposés en un clic ; tout autre nom se tape dans le champ.
 const MODELS: [(&str, &str); 4] = [
     ("", "Par défaut"),
     ("opus", "Opus"),
@@ -13,9 +17,37 @@ const MODELS: [(&str, &str); 4] = [
     ("haiku", "Haiku"),
 ];
 
+#[derive(Clone, Copy, PartialEq)]
+enum Provider {
+    Claude,
+    Gemini,
+    Codex,
+    Other,
+}
+
+const PROVIDERS: [(Provider, &str); 4] = [
+    (Provider::Claude, "Claude"),
+    (Provider::Gemini, "Gemini"),
+    (Provider::Codex, "Codex · GPT"),
+    (Provider::Other, "Autre commande"),
+];
+
+impl Provider {
+    fn of(command: &str) -> Self {
+        match command {
+            "" => Self::Claude,
+            agent::GEMINI => Self::Gemini,
+            agent::CODEX => Self::Codex,
+            _ => Self::Other,
+        }
+    }
+}
+
 /// Brouillon des réglages, enregistré seulement sur « Enregistrer ».
 pub struct Settings {
+    provider: Provider,
     model: String,
+    command: String,
     vault: String,
     hour: u32,
     projects: String,
@@ -29,8 +61,11 @@ fn read(name: &str) -> String {
 
 impl Settings {
     pub fn load() -> Self {
+        let command = read("agent");
         Self {
+            provider: Provider::of(&command),
             model: read("model"),
+            command,
             vault: vault::dir().display().to_string(),
             hour: brief::hour(),
             projects: read("projects"),
@@ -44,8 +79,14 @@ impl Settings {
         if !std::path::Path::new(vault).is_dir() {
             return Err(format!("Coffre introuvable : {vault}"));
         }
+        let command = match self.provider {
+            Provider::Claude => "",
+            _ if self.command.trim().is_empty() => return Err("Indique la commande de l'assistant.".into()),
+            _ => self.command.trim(),
+        };
         let hour = self.hour.to_string();
         [
+            ("agent", command),
             ("model", self.model.trim()),
             ("vault", vault),
             ("brief_hour", &hour),
@@ -59,54 +100,111 @@ impl Settings {
 
     /// Dessine l'écran ; `true` quand il faut le fermer (enregistré ou annulé).
     pub fn show(&mut self, ui: &mut egui::Ui) -> bool {
-        let mut close = false;
+        let id = egui::Id::unique("settings");
         egui::ScrollArea::vertical()
-            .max_height(ui.available_height() - 56.0)
+            .max_height(ui.available_height() - 44.0)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                field(
+                ui.spacing_mut().item_spacing.x = theme::GAP_S;
+                section(
                     ui,
-                    "Modèle Claude",
-                    "Utilisé pour les questions et le brief du matin.",
+                    "Assistant",
+                    "Qui répond à tes questions et prépare le brief du matin.",
                 );
                 ui.horizontal(|ui| {
-                    for (id, label) in MODELS {
-                        if chip(ui, label, self.model == id).clicked() {
-                            self.model = id.into();
+                    for (p, label) in PROVIDERS {
+                        if chip(ui, label, self.provider == p).clicked() && self.provider != p {
+                            self.provider = p;
+                            match p {
+                                Provider::Gemini => self.command = agent::GEMINI.into(),
+                                Provider::Codex => self.command = agent::CODEX.into(),
+                                _ => {}
+                            }
                         }
                     }
-                    ui.add_space(6.0);
-                    text(ui, &mut self.model, "ou un nom complet");
                 });
+                ui.add_space(theme::GAP_S);
+                if self.provider == Provider::Claude {
+                    ui.horizontal(|ui| {
+                        for (m, label) in MODELS {
+                            if chip(ui, label, self.model == m).clicked() {
+                                self.model = m.into();
+                            }
+                        }
+                        ui.add_space(theme::GAP_S);
+                        text_field(
+                            ui,
+                            id.with("model"),
+                            &mut self.model,
+                            "ou un nom complet",
+                            theme::SIZE_FIELD,
+                            1,
+                        );
+                    });
+                } else {
+                    text_field(
+                        ui,
+                        id.with("agent"),
+                        &mut self.command,
+                        "commande",
+                        theme::SIZE_FIELD,
+                        1,
+                    );
+                    ui.add_space(theme::GAP_S);
+                    ui.label(
+                        RichText::new(
+                            "Reçoit la question sur l'entrée standard, répond sur la sortie. \
+                             Le modèle se choisit dans la commande (ex. -m gemini-2.5-pro).",
+                        )
+                        .size(theme::SIZE_SMALL)
+                        .color(theme::SOFT),
+                    );
+                }
 
-                field(
+                section(
                     ui,
                     "Coffre Obsidian",
                     "Dossier où sont l'Inbox, le journal et la veille.",
                 );
-                text(ui, &mut self.vault, "/chemin/vers/le/coffre");
+                text_field(
+                    ui,
+                    id.with("vault"),
+                    &mut self.vault,
+                    "/chemin/vers/le/coffre",
+                    theme::SIZE_FIELD,
+                    1,
+                );
 
-                field(ui, "Brief du matin", "Heure à partir de laquelle il est préparé.");
+                section(ui, "Brief du matin", "Heure à partir de laquelle il est préparé.");
                 ui.horizontal(|ui| {
-                    ui.add(egui::DragValue::new(&mut self.hour).range(0..=23).suffix(" h"));
+                    if chip(ui, "  −  ", false).clicked() {
+                        self.hour = (self.hour + 23) % 24;
+                    }
+                    ui.label(
+                        RichText::new(format!("{:02} h", self.hour))
+                            .size(theme::SIZE_LABEL)
+                            .color(theme::TEXT),
+                    );
+                    if chip(ui, "  +  ", false).clicked() {
+                        self.hour = (self.hour + 1) % 24;
+                    }
                 });
 
-                field(
+                section(
                     ui,
                     "Projets",
                     "Dossiers de code que le brief peut lire, un par ligne.",
                 );
-                tile(ui, |ui| {
-                    ui.add(
-                        egui::TextEdit::multiline(&mut self.projects)
-                            .hint_text("~/dev/mon-projet")
-                            .desired_rows(3)
-                            .frame(egui::Frame::NONE)
-                            .desired_width(f32::INFINITY),
-                    );
-                });
+                text_field(
+                    ui,
+                    id.with("projects"),
+                    &mut self.projects,
+                    "~/dev/mon-projet",
+                    theme::SIZE_FIELD,
+                    3,
+                );
 
-                field(
+                section(
                     ui,
                     "Voix",
                     "Commande de synthèse vocale (texte sur l'entrée standard). Vide : muet.",
@@ -117,70 +215,34 @@ impl Settings {
                     {
                         std::thread::spawn(move || s.wait());
                     }
-                    text(ui, &mut self.voice, "piper … | pw-play -");
+                    text_field(
+                        ui,
+                        id.with("voice"),
+                        &mut self.voice,
+                        "piper … | pw-play -",
+                        theme::SIZE_FIELD,
+                        1,
+                    );
                 });
             });
 
-        ui.add_space(10.0);
         if let Some(e) = &self.error {
-            ui.label(RichText::new(e).size(12.5).color(theme::RED));
+            ui.add_space(theme::GAP_S);
+            ui.label(RichText::new(e).size(theme::SIZE_SMALL).color(theme::RED));
         }
-        ui.horizontal(|ui| {
-            if chip(ui, "Enregistrer", true).clicked()
-                || ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::S))
-            {
-                match self.save() {
-                    Ok(()) => close = true,
-                    Err(e) => self.error = Some(e),
+        ui.add_space(theme::GAP_M);
+        let save_key = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::S));
+        let action = theme::legend(ui, &[("Ctrl S", "Enregistrer"), ("Échap", "Annuler")]);
+        match (save_key, action) {
+            (true, _) | (_, Some(0)) => match self.save() {
+                Ok(()) => true,
+                Err(e) => {
+                    self.error = Some(e);
+                    false
                 }
-            }
-            if chip(ui, "Annuler", false).clicked() {
-                close = true;
-            }
-        });
-        close
+            },
+            (_, Some(_)) => true,
+            _ => false,
+        }
     }
-}
-
-fn field(ui: &mut egui::Ui, title: &str, help: &str) {
-    ui.add_space(12.0);
-    ui.label(RichText::new(title).size(14.0).strong().color(theme::TEXT));
-    ui.label(RichText::new(help).size(12.0).color(theme::SOFT));
-    ui.add_space(4.0);
-}
-
-fn tile(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::new()
-        .fill(theme::TILE)
-        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-        .corner_radius(10.0)
-        .inner_margin(egui::Margin::symmetric(10, 6))
-        .show(ui, add);
-}
-
-fn text(ui: &mut egui::Ui, value: &mut String, hint: &str) {
-    tile(ui, |ui| {
-        ui.add(
-            egui::TextEdit::singleline(value)
-                .hint_text(RichText::new(hint).color(theme::SOFT))
-                .frame(egui::Frame::NONE)
-                .desired_width(f32::INFINITY),
-        );
-    });
-}
-
-/// Pastille cliquable, allumée (accent) quand elle est choisie.
-pub fn chip(ui: &mut egui::Ui, label: &str, on: bool) -> egui::Response {
-    let (fill, stroke, text) = if on {
-        (theme::ACCENT.gamma_multiply(0.22), theme::ACCENT, theme::TEXT)
-    } else {
-        (theme::TILE, theme::BORDER, theme::SOFT)
-    };
-    ui.add(
-        egui::Button::new(RichText::new(label).size(12.5).color(text))
-            .fill(fill)
-            .stroke(egui::Stroke::new(1.0, stroke))
-            .corner_radius(10.0),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
