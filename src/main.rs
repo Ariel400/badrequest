@@ -42,6 +42,7 @@ fn main() -> eframe::Result {
             .with_resizable(false)
             .with_taskbar(false)
             .with_always_on_top(),
+        centered: true, // permet de déduire les bords de l'écran (voir App::init)
         ..Default::default()
     };
     eframe::run_native(

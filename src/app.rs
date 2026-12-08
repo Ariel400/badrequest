@@ -3,7 +3,6 @@
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
-    mpsc::Receiver,
 };
 
 use eframe::egui::{self, Key, RichText, ViewportCommand};
@@ -11,7 +10,7 @@ use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 
 use crate::{
     avatar::{self, Limbs, Mood},
-    claude::{self, Reply},
+    claude::{self, Pending},
     pet::Pet,
     theme, vault,
 };
@@ -24,6 +23,9 @@ pub const CARD: [f32; 2] = [640.0, 145.0];
 const CHAT: [f32; 2] = [640.0, 560.0];
 
 const HINT: &str = "Entrée : noter · Ctrl+Entrée : demander · Ctrl+N : nouvelle discussion · Échap : réduire";
+const HINT_BUSY: &str = "Échap : annuler la question";
+/// Marge entre la fenêtre et les bords de l'écran.
+const MARGIN: f32 = 8.0;
 
 struct Turn {
     question: String,
@@ -37,7 +39,7 @@ pub struct App {
     error: Option<String>,
     turns: Vec<Turn>,
     session: Option<String>,
-    pending: Option<Receiver<Reply>>,
+    pending: Option<Pending>,
     md: CommonMarkCache,
     expanded: bool,
     placed: bool,
@@ -74,8 +76,26 @@ impl App {
         }
     }
 
+    /// Premier placement, dès que la fenêtre connaît sa position et la taille de l'écran.
+    ///
+    /// egui donne la taille de l'écran mais pas son origine. La fenêtre étant créée centrée
+    /// sur son écran, son centre est aussi celui de l'écran : on en déduit ses bords.
+    fn init(&mut self, ctx: &egui::Context) {
+        let (outer, monitor) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().monitor_size));
+        let (Some(outer), Some(monitor)) = (outer, monitor) else {
+            return;
+        };
+        // avant d'être affichée, la fenêtre se dit en (0, 0) : on attend un peu sa vraie place
+        if outer.min == egui::Pos2::ZERO && ctx.cumulative_frame_nr() < 30 {
+            return;
+        }
+        self.pet
+            .set_screen(egui::Rect::from_center_size(outer.center(), monitor));
+        self.place(ctx);
+    }
+
     /// Ajuste taille et position. La carte s'ouvre collée à la bulle (coins bas-droite
-    /// alignés) ; au premier lancement, la bulle part du coin bas-droite de l'écran.
+    /// alignés) sans sortir de l'écran ; au départ, la bulle se met en bas à droite.
     fn place(&mut self, ctx: &egui::Context) {
         let size: egui::Vec2 = match (self.expanded, self.turns.is_empty()) {
             (false, _) => BUBBLE.into(),
@@ -84,17 +104,21 @@ impl App {
         };
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
 
-        let bubble = match self.pet.pos() {
-            Some(p) => p,
-            None => {
-                let Some(m) = ctx.input(|i| i.viewport().monitor_size) else {
-                    return;
-                };
-                egui::pos2(m.x - BUBBLE[0] - 24.0, m.y - BUBBLE[1] - 48.0)
-            }
+        let screen = self.pet.screen();
+        let bubble = match (self.pet.pos(), screen) {
+            (Some(p), _) => p,
+            (None, Some(sc)) => sc.max - egui::Vec2::from(BUBBLE) - egui::vec2(24.0, 48.0),
+            (None, None) => return,
         };
         let pos = if self.expanded {
-            (bubble + egui::Vec2::from(BUBBLE) - size).max(egui::pos2(8.0, 8.0))
+            let pos = bubble + egui::Vec2::from(BUBBLE) - size;
+            match screen {
+                Some(sc) => {
+                    let max = (sc.max - size - egui::Vec2::splat(MARGIN)).max(sc.min);
+                    pos.clamp(sc.min + egui::Vec2::splat(MARGIN), max)
+                }
+                None => pos.max(egui::pos2(MARGIN, MARGIN)),
+            }
         } else {
             bubble
         };
@@ -114,8 +138,8 @@ impl App {
 
     /// Récupère la réponse de Claude si elle est arrivée.
     fn poll(&mut self, ctx: &egui::Context) {
-        let Some(rx) = &self.pending else { return };
-        let Ok(reply) = rx.try_recv() else {
+        let Some(pending) = &self.pending else { return };
+        let Ok(reply) = pending.rx.try_recv() else {
             ctx.request_repaint_after(std::time::Duration::from_millis(150));
             return;
         };
@@ -220,9 +244,10 @@ impl App {
                     }
                     self.input(ui, &ctx);
                     ui.add_space(10.0);
-                    let (msg, color) = match &self.error {
-                        Some(e) => (e.as_str(), theme::RED),
-                        None => (HINT, theme::DIM),
+                    let (msg, color) = match (&self.error, self.pending.is_some()) {
+                        (Some(e), _) => (e.as_str(), theme::RED),
+                        (None, true) => (HINT_BUSY, theme::DIM),
+                        (None, false) => (HINT, theme::DIM),
                     };
                     ui.label(RichText::new(msg).size(11.5).color(color));
                 });
@@ -318,7 +343,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if !self.placed {
-            self.place(&ctx);
+            self.init(&ctx);
         }
         if self.expanded {
             self.pet.touch(ctx.input(|i| i.time));
@@ -335,8 +360,12 @@ impl eframe::App for App {
         if shortcut(Key::N) && self.pending.is_none() {
             self.new_conversation(&ctx);
         }
-        if self.expanded && ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.set_expanded(&ctx, false);
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            match &self.pending {
+                Some(pending) => pending.cancel(), // 1er Échap : annule la question
+                None if self.expanded => self.set_expanded(&ctx, false),
+                None => {}
+            }
         }
 
         if self.expanded {

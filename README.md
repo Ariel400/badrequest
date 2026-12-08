@@ -68,14 +68,19 @@ Désinstallation : `./install.sh --uninstall`.
 | `Entrée` | Ajoute la ligne à `Inbox.md` |
 | `Ctrl+Entrée` | Pose la question à Claude |
 | `Ctrl+N` | Nouvelle conversation |
-| `Échap` | Replie en bulle (la conversation est gardée) |
+| `Échap` | Annule la question en cours, sinon replie en bulle (la conversation est gardée) |
 | `Ctrl+Q` | Quitte |
 
 ### Configuration
 
-| Variable | Défaut | Rôle |
-| --- | --- | --- |
-| `VAULT_DIR` | `~/Documents/Obsidian Vault` | Dossier du coffre Obsidian |
+Le coffre Obsidian est cherché, dans cet ordre :
+
+1. la variable d'environnement `VAULT_DIR` ;
+2. le fichier `~/.config/badrequest/vault` (une ligne : le chemin), écrit par
+   `./install.sh --vault "/chemin/vers/mon coffre"` ;
+3. `~/Documents/Obsidian Vault`.
+
+Si Claude ne répond pas en 3 minutes, la question est abandonnée ; `Échap` l'annule avant.
 
 Pour tirer le meilleur de l'assistant, place un `CLAUDE.md` à la racine du coffre :
 [`examples/CLAUDE.md`](examples/CLAUDE.md) donne un point de départ (commandes `matin`,
@@ -118,8 +123,9 @@ La CI GitHub Actions vérifie le format, clippy et les tests à chaque push.
 
 ## Limites connues
 
-- Il ne détecte pas les bords de l'écran : posé près d'un bord, il peut en sortir à moitié
-  pendant une balade.
+- Les balades restent dans l'écran où il se trouve, en supposant des écrans de même taille
+  côte à côte. Avec des écrans de tailles différentes, il peut déborder.
+- L'icône de la fenêtre elle-même n'est pas appliquée sous XWayland (celle du menu, oui).
 - Le raccourci clavier n'est configuré automatiquement que sous GNOME.
 
 ## Licence

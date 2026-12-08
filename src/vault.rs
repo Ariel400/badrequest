@@ -6,13 +6,35 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Dossier du coffre : `$VAULT_DIR`, sinon `~/Documents/Obsidian Vault`.
+/// Dossier du coffre, par ordre de priorité :
+/// 1. la variable d'environnement `VAULT_DIR` ;
+/// 2. le fichier `~/.config/badrequest/vault` (une ligne : le chemin, `~` accepté),
+///    écrit par `install.sh --vault <chemin>` ;
+/// 3. `~/Documents/Obsidian Vault`.
 pub fn dir() -> PathBuf {
-    std::env::var_os("VAULT_DIR")
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Documents/Obsidian Vault")
-        })
+        .unwrap_or_else(|| home.join(".config"))
+        .join("badrequest/vault");
+    resolve(
+        std::env::var_os("VAULT_DIR").map(PathBuf::from),
+        std::fs::read_to_string(config).ok(),
+        &home,
+    )
+}
+
+fn resolve(env: Option<PathBuf>, config: Option<String>, home: &Path) -> PathBuf {
+    if let Some(dir) = env.filter(|d| !d.as_os_str().is_empty()) {
+        return dir;
+    }
+    match config.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+        Some(c) => match c.strip_prefix("~/") {
+            Some(rest) => home.join(rest),
+            None => PathBuf::from(c),
+        },
+        None => home.join("Documents/Obsidian Vault"),
+    }
 }
 
 /// Fichier de capture rapide du coffre.
@@ -35,6 +57,23 @@ pub fn append_entry(path: &Path, text: &str, stamp: &str) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolve_prefers_env_then_config_then_default() {
+        let home = Path::new("/home/u");
+        let env = Some(PathBuf::from("/env/vault"));
+        let cfg = Some("~/Notes\n".to_string());
+        assert_eq!(resolve(env, cfg.clone(), home), PathBuf::from("/env/vault"));
+        assert_eq!(resolve(None, cfg, home), PathBuf::from("/home/u/Notes"));
+        assert_eq!(
+            resolve(None, Some("/abs/v".into()), home),
+            PathBuf::from("/abs/v")
+        );
+        assert_eq!(
+            resolve(Some(PathBuf::new()), Some("  ".into()), home),
+            home.join("Documents/Obsidian Vault")
+        );
+    }
 
     #[test]
     fn append_flattens_text_and_skips_empty() {

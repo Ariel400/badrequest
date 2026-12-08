@@ -5,14 +5,16 @@
 #   - démarrage automatique à la connexion (en bulle)
 #   - raccourci GNOME Super+I (si gsettings est disponible)
 #
-# Usage : ./install.sh            installe ou met à jour
-#         ./install.sh --uninstall désinstalle
+# Usage : ./install.sh                  installe ou met à jour
+#         ./install.sh --vault <chemin>  idem, en indiquant le coffre Obsidian
+#         ./install.sh --uninstall       désinstalle
 set -euo pipefail
 
 BIN="$HOME/.local/bin/badrequest"
 AUTOSTART="$HOME/.config/autostart/badrequest.desktop"
 LAUNCHER="$HOME/.local/share/applications/badrequest.desktop"
 ICONS="$HOME/.local/share/icons/hicolor"
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/badrequest"
 KEYS=org.gnome.settings-daemon.plugins.media-keys
 KEY_PATH=/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/badrequest/
 KEY_SCHEMA="$KEYS.custom-keybinding:$KEY_PATH"
@@ -33,9 +35,21 @@ print(str(items))' "$current" "$KEY_PATH" "$1")
   gsettings set "$KEYS" custom-keybindings "$new"
 }
 
+VAULT=""
+case "${1:-}" in
+  --vault)
+    [[ -n "${2:-}" ]] || { echo "Usage : $0 --vault <chemin du coffre>" >&2; exit 1; }
+    VAULT=$(realpath -m -- "$2")
+    [[ -d "$VAULT" ]] || { echo "Coffre introuvable : $VAULT" >&2; exit 1; }
+    ;;
+  --uninstall | "") ;;
+  *) echo "Option inconnue : $1 (voir l'en-tête du script)" >&2; exit 1 ;;
+esac
+
 if [[ "${1:-}" == "--uninstall" ]]; then
   pkill -x badrequest 2>/dev/null || true
   rm -f "$BIN" "$AUTOSTART" "$LAUNCHER" "$ICONS/scalable/apps/badrequest.svg" "$ICONS/256x256/apps/badrequest.png"
+  rm -rf "$CONFIG"
   if has_gnome_keys; then
     edit_keybindings remove
     gsettings reset-recursively "$KEY_SCHEMA" 2>/dev/null || true
@@ -46,6 +60,12 @@ fi
 
 cd "$(dirname "$0")"
 cargo build --release
+
+if [[ -n "$VAULT" ]]; then
+  mkdir -p "$CONFIG"
+  printf '%s\n' "$VAULT" > "$CONFIG/vault"
+  echo "Coffre configuré : $VAULT"
+fi
 install -Dm755 target/release/badrequest "$BIN"
 
 install -Dm644 assets/badrequest.svg "$ICONS/scalable/apps/badrequest.svg"

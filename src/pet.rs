@@ -3,15 +3,16 @@
 
 use std::time::Duration;
 
-use eframe::egui::{self, Pos2};
+use eframe::egui::{self, Pos2, Rect};
 
-use crate::avatar::Mood;
+use crate::{app::BUBBLE, avatar::Mood};
 
 /// Secondes sans interaction avant que les jambes poussent.
 const IDLE: f64 = 20.0;
-/// Rayon de balade autour de l'endroit où on l'a posé, en pixels.
-// ponytail: rayon fixe, pas de détection des bords d'écran ; à revoir s'il sort de l'écran
+/// Rayon de balade autour de l'endroit où on l'a posé, en pixels (borné par l'écran).
 const ROAM: f32 = 300.0;
+/// Distance minimale entre la bulle et le bord de l'écran pendant une balade.
+const EDGE: f32 = 8.0;
 /// Vitesse de marche, en pixels par seconde.
 const SPEED: f32 = 70.0;
 /// Vitesse de pousse / rentrée des jambes (fraction par seconde).
@@ -36,6 +37,8 @@ pub struct Pet {
     anchor: Option<Pos2>,
     /// Dernière position que nous avons imposée ; un écart = déplacé à la main.
     last_set: Option<Pos2>,
+    /// Écran sur lequel il se trouve (bornes des balades).
+    screen: Option<Rect>,
     act: Act,
     act_until: f64,
     legs: f32,
@@ -50,6 +53,14 @@ impl Pet {
 
     pub fn legs(&self) -> f32 {
         self.legs
+    }
+
+    pub fn screen(&self) -> Option<Rect> {
+        self.screen
+    }
+
+    pub fn set_screen(&mut self, screen: Rect) {
+        self.screen = Some(screen);
     }
 
     pub fn is_walking(&self) -> bool {
@@ -100,8 +111,13 @@ impl Pet {
                 let cur = self.pos.unwrap_or_default();
                 if self.anchor.is_none() || self.last_set.is_none_or(|l| (l - cur).length() > 2.0) {
                     self.anchor = Some(cur); // déplacé à la main : c'est son nouveau chez-lui
+                    self.screen = self.screen.map(|sc| screen_containing(sc, cur));
                 }
-                let (act, secs) = pick(rand(), rand(), self.anchor.unwrap_or(cur).x);
+                let (mut act, secs) = pick(rand(), rand(), self.anchor.unwrap_or(cur).x);
+                if let (Act::Walk(x), Some(sc)) = (act, self.screen) {
+                    act =
+                        Act::Walk(x.clamp(sc.left() + EDGE, (sc.right() - BUBBLE[0] - EDGE).max(sc.left())));
+                }
                 self.act = act;
                 self.act_until = now + secs;
             }
@@ -146,6 +162,19 @@ fn pick(r: f32, r2: f32, anchor_x: f32) -> (Act, f64) {
     }
 }
 
+/// L'écran (de même taille que `screen`) qui contient `p`, en supposant des écrans
+/// identiques posés côte à côte ou les uns au-dessus des autres.
+// ponytail: écrans de tailles différentes non gérés ; il faudrait lire la liste des
+// écrans (xrandr) au lieu de la déduire
+fn screen_containing(screen: Rect, p: Pos2) -> Rect {
+    let size = screen.size();
+    let tiles = egui::vec2(
+        ((p.x - screen.left()) / size.x).floor(),
+        ((p.y - screen.top()) / size.y).floor(),
+    );
+    screen.translate(tiles * size)
+}
+
 /// Avance `x` vers `target` d'au plus `max`, sans le dépasser.
 fn step(x: f32, target: f32, max: f32) -> f32 {
     x + (target - x).clamp(-max, max)
@@ -180,6 +209,16 @@ mod tests {
         assert_eq!(step(0.0, 10.0, 3.0), 3.0);
         assert_eq!(step(0.0, -10.0, 3.0), -3.0);
         assert_eq!(step(9.0, 10.0, 3.0), 10.0);
+    }
+
+    #[test]
+    fn screen_containing_follows_the_bubble_across_monitors() {
+        let left = Rect::from_min_size(Pos2::ZERO, egui::vec2(1920.0, 1080.0));
+        assert_eq!(screen_containing(left, egui::pos2(100.0, 900.0)), left);
+        let right = screen_containing(left, egui::pos2(2500.0, 900.0));
+        assert_eq!(right.min, egui::pos2(1920.0, 0.0));
+        assert_eq!(right.size(), left.size());
+        assert_eq!(screen_containing(right, egui::pos2(10.0, 10.0)), left);
     }
 
     #[test]

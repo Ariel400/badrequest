@@ -1,23 +1,50 @@
 //! Dialogue avec Claude Code en mode non interactif (`claude -p`), lancé dans le coffre.
 
 use std::{
-    process::Command,
-    sync::mpsc::{self, Receiver},
+    io::Read,
+    process::{Child, Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver},
+    },
+    thread,
+    time::{Duration, Instant},
 };
 
 use crate::vault;
 
+/// Au-delà, on abandonne : `claude` est sans doute bloqué (réseau, quota…).
+const TIMEOUT: Duration = Duration::from_secs(180);
+/// Longueur maximale d'un message d'erreur affiché.
+const MAX_ERROR: usize = 300;
+
 /// Une réponse : `(texte, id de session)` ou un message d'erreur lisible.
 pub type Reply = Result<(String, String), String>;
 
-/// Pose une question en arrière-plan ; le résultat arrive sur le `Receiver`.
+/// Une question en cours : la réponse arrivera sur `rx`.
+pub struct Pending {
+    pub rx: Receiver<Reply>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Pending {
+    /// Arrête `claude` ; la réponse devient « Question annulée. ».
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Pose une question en arrière-plan.
 ///
 /// Claude tourne dans le coffre, donc il lit son `CLAUDE.md` (commandes `matin`, `soir`…).
 /// `session` reprend une conversation existante pour garder le fil.
 /// `acceptEdits` : il peut modifier les notes du coffre, mais pas lancer de commandes.
-pub fn ask(prompt: String, session: Option<String>) -> Receiver<Reply> {
+pub fn ask(prompt: String, session: Option<String>) -> Pending {
     let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let stop = cancel.clone();
+    thread::spawn(move || {
         let mut cmd = Command::new("claude");
         cmd.args([
             "-p",
@@ -27,19 +54,60 @@ pub fn ask(prompt: String, session: Option<String>) -> Receiver<Reply> {
             "--permission-mode",
             "acceptEdits",
         ])
-        .current_dir(vault::dir());
+        .current_dir(vault::dir())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
         if let Some(id) = &session {
             cmd.args(["--resume", id]);
         }
-        let reply = match cmd.output() {
-            Ok(o) if o.status.success() => parse_reply(&String::from_utf8_lossy(&o.stdout)),
-            Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+        let reply = match cmd.spawn() {
+            Ok(child) => run(child, &stop),
             Err(e) => Err(format!("Impossible de lancer claude : {e}")),
         };
         // l'interface a pu être fermée entre-temps : rien à faire dans ce cas
         let _ = tx.send(reply);
     });
-    rx
+    Pending { rx, cancel }
+}
+
+/// Attend la fin de `claude`, en le tuant s'il dépasse le délai ou si on annule.
+fn run(mut child: Child, stop: &AtomicBool) -> Reply {
+    // les sorties sont lues en parallèle : un tube plein bloquerait `claude`
+    let out = drain(child.stdout.take());
+    let err = drain(child.stderr.take());
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if stop.load(Ordering::Relaxed) => {
+                let _ = child.kill();
+                return Err("Question annulée.".into());
+            }
+            Ok(None) if start.elapsed() > TIMEOUT => {
+                let _ = child.kill();
+                return Err(format!("Pas de réponse après {} s, abandon.", TIMEOUT.as_secs()));
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(100)),
+            Err(e) => return Err(format!("claude : {e}")),
+        }
+    };
+    let (stdout, stderr) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    if status.success() {
+        parse_reply(&stdout)
+    } else {
+        Err(failure_message(&stdout, &stderr, status.code()))
+    }
+}
+
+fn drain(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<String> {
+    thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(mut p) = pipe {
+            let _ = p.read_to_string(&mut s);
+        }
+        s
+    })
 }
 
 /// Décode la sortie de `claude -p --output-format json`.
@@ -51,6 +119,25 @@ fn parse_reply(stdout: &str) -> Reply {
         return Err(text);
     }
     Ok((text, v["session_id"].as_str().unwrap_or_default().to_string()))
+}
+
+/// Message court pour un échec : l'erreur JSON si `claude` en a donné une, sinon la
+/// dernière ligne de stderr (les lignes d'avant sont souvent des avertissements sans
+/// rapport, par exemple sur les règles de permissions).
+fn failure_message(stdout: &str, stderr: &str, code: Option<i32>) -> String {
+    let msg = match parse_reply(stdout) {
+        Err(e) if !e.is_empty() && !e.starts_with("Réponse illisible") => e,
+        _ => stderr
+            .lines()
+            .map(str::trim)
+            .rfind(|l| !l.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("claude a échoué (code {}).", code.unwrap_or(-1))),
+    };
+    match msg.char_indices().nth(MAX_ERROR) {
+        Some((i, _)) => format!("{}…", &msg[..i]),
+        None => msg,
+    }
 }
 
 #[cfg(test)]
@@ -66,5 +153,30 @@ mod tests {
         assert_eq!(parse_reply(err).unwrap_err(), "quota");
 
         assert!(parse_reply("pas du json").is_err());
+    }
+
+    #[test]
+    fn failure_message_prefers_json_then_last_stderr_line() {
+        let json = r#"{"is_error":true,"result":"Quota dépassé"}"#;
+        assert_eq!(failure_message(json, "bruit\n", Some(1)), "Quota dépassé");
+
+        let noisy = "Permission allow rule …\nPermission allow rule …\nError: Invalid API key\n\n";
+        assert_eq!(failure_message("", noisy, Some(1)), "Error: Invalid API key");
+
+        assert_eq!(failure_message("", "", Some(2)), "claude a échoué (code 2).");
+
+        let long = "é".repeat(400);
+        assert_eq!(failure_message("", &long, None).chars().count(), MAX_ERROR + 1);
+    }
+
+    #[test]
+    fn run_cancels_a_hanging_process() {
+        let child = Command::new("sleep")
+            .arg("30")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stop = AtomicBool::new(true);
+        assert_eq!(run(child, &stop).unwrap_err(), "Question annulée.");
     }
 }
