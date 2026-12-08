@@ -10,10 +10,12 @@ use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 
 use crate::{
     avatar::{self, Limbs, Mood},
+    brief,
     claude::{self, Pending},
     config,
     pet::Pet,
     theme, vault,
+    voice::{self, Speech},
 };
 
 /// Taille de la bulle repliée.
@@ -48,6 +50,14 @@ pub struct App {
     pinned: bool,
     /// Masqué avec Ctrl+H ; réapparaît avec le raccourci global (Super+I).
     hidden: bool,
+    /// Brief du matin en préparation.
+    brief: Option<Pending>,
+    /// Jour où un brief a déjà été tenté pendant cette session (pas de relance en boucle).
+    brief_tried: Option<chrono::NaiveDate>,
+    /// Prochaine vérification de l'heure du brief (secondes egui).
+    brief_check_at: f64,
+    /// Lecture à voix haute en cours ; l'abandonner coupe la voix.
+    speech: Option<Speech>,
     pet: Pet,
 }
 
@@ -74,6 +84,60 @@ impl App {
         }
     }
 
+    /// Lance le brief du matin quand c'est l'heure (vérifié une fois par minute).
+    fn schedule_brief(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        if now < self.brief_check_at || self.brief.is_some() {
+            return;
+        }
+        self.brief_check_at = now + 60.0;
+        ctx.request_repaint_after(std::time::Duration::from_secs(60));
+        if brief::due(
+            chrono::Local::now(),
+            brief::hour(),
+            brief::last(),
+            self.brief_tried,
+        ) {
+            self.start_brief();
+        }
+    }
+
+    fn start_brief(&mut self) {
+        let today = chrono::Local::now().date_naive();
+        self.brief_tried = Some(today);
+        let dirs = brief::project_dirs();
+        self.brief = Some(claude::brief(brief::prompt(today, &dirs), dirs));
+    }
+
+    /// Le brief est prêt : il est enregistré, affiché, lu à voix haute, et devient la
+    /// conversation en cours (on peut lui poser des questions dessus).
+    fn poll_brief(&mut self, ctx: &egui::Context) {
+        let Some(pending) = &self.brief else { return };
+        let Ok(reply) = pending.rx.try_recv() else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            return;
+        };
+        self.brief = None;
+        let today = chrono::Local::now().date_naive();
+        let answer = reply.map(|(text, id)| {
+            if let Err(e) = brief::save(today, &text) {
+                self.error = Some(format!("Brief non enregistré dans le coffre : {e}"));
+            }
+            self.speech = voice::say(&brief::spoken(&text));
+            if self.pending.is_none() {
+                self.turns.clear();
+                self.session = Some(id);
+            }
+            text
+        });
+        let question = format!("Brief du {}", today.format("%d/%m"));
+        self.turns.push(Turn {
+            question,
+            answer: Some(answer),
+        });
+        self.set_expanded(ctx, true);
+    }
+
     /// Retire la mascotte de l'écran ; le raccourci global la fait revenir.
     fn hide(&mut self, ctx: &egui::Context) {
         self.set_expanded(ctx, false);
@@ -88,6 +152,8 @@ impl App {
     fn mood(&self) -> Mood {
         if self.pending.is_some() {
             Mood::Thinking
+        } else if self.brief.is_some() {
+            Mood::Look // il fait sa veille
         } else if matches!(
             self.turns.last(),
             Some(Turn {
@@ -415,6 +481,7 @@ impl App {
                 ("Entrée", "Noter"),
                 ("Ctrl ⏎", "Demander"),
                 ("Ctrl N", "Nouvelle"),
+                ("Ctrl B", "Brief"),
                 ("Ctrl H", "Masquer"),
                 ("Échap", "Réduire"),
             ]
@@ -490,7 +557,13 @@ impl eframe::App for App {
         if self.expanded {
             self.pet.touch(ctx.input(|i| i.time));
         }
-        if self.wake.swap(false, Ordering::Relaxed) {
+        // le brief du matin se prépare même quand la mascotte est masquée
+        self.schedule_brief(&ctx);
+        let brief_ready = self.brief.is_some() && {
+            self.poll_brief(&ctx);
+            self.brief.is_none()
+        };
+        if self.wake.swap(false, Ordering::Relaxed) || brief_ready {
             if self.hidden {
                 self.hidden = false;
                 ctx.send_viewport_cmd(ViewportCommand::Visible(true));
@@ -512,15 +585,22 @@ impl eframe::App for App {
         if shortcut(Key::P) {
             self.set_pinned(&ctx, !self.pinned);
         }
+        if shortcut(Key::B) && self.brief.is_none() {
+            self.start_brief();
+        }
         if shortcut(Key::H) {
+            self.speech = None;
             self.hide(&ctx);
             return;
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            match &self.pending {
-                Some(pending) => pending.cancel(), // 1er Échap : annule la question
-                None if self.expanded => self.set_expanded(&ctx, false),
-                None => {}
+            // dans l'ordre : annuler la question, couper la voix, réduire
+            if let Some(pending) = &self.pending {
+                pending.cancel();
+            } else if self.speech.is_some() {
+                self.speech = None;
+            } else if self.expanded {
+                self.set_expanded(&ctx, false);
             }
         }
 

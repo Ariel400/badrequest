@@ -14,8 +14,12 @@ use std::{
 
 use crate::vault;
 
-/// Au-delà, on abandonne : `claude` est sans doute bloqué (réseau, quota…).
+/// Au-delà, on abandonne une question : `claude` est sans doute bloqué (réseau, quota…).
 const TIMEOUT: Duration = Duration::from_secs(180);
+/// Le brief du matin fouille le web : on lui laisse plus de temps.
+const BRIEF_TIMEOUT: Duration = Duration::from_secs(900);
+/// Outils du brief : lecture et recherche web uniquement, aucune modification ni commande.
+const BRIEF_TOOLS: &str = "Read Glob Grep WebSearch WebFetch";
 /// Longueur maximale d'un message d'erreur affiché.
 const MAX_ERROR: usize = 300;
 
@@ -41,28 +45,37 @@ impl Pending {
 /// `session` reprend une conversation existante pour garder le fil.
 /// `acceptEdits` : il peut modifier les notes du coffre, mais pas lancer de commandes.
 pub fn ask(prompt: String, session: Option<String>) -> Pending {
+    let mut args = vec!["--permission-mode".to_string(), "acceptEdits".into()];
+    if let Some(id) = session {
+        args.extend(["--resume".into(), id]);
+    }
+    spawn(prompt, args, TIMEOUT)
+}
+
+/// Lance le brief du matin : lecture du coffre (et des dossiers `extra_dirs`) et recherche
+/// web, sans aucun droit d'écriture. Le texte du brief revient comme une réponse normale.
+pub fn brief(prompt: String, extra_dirs: Vec<String>) -> Pending {
+    let mut args = vec!["--allowedTools".to_string(), BRIEF_TOOLS.into()];
+    for dir in extra_dirs {
+        args.extend(["--add-dir".into(), dir]);
+    }
+    spawn(prompt, args, BRIEF_TIMEOUT)
+}
+
+fn spawn(prompt: String, args: Vec<String>, timeout: Duration) -> Pending {
     let (tx, rx) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     let stop = cancel.clone();
     thread::spawn(move || {
         let mut cmd = Command::new("claude");
-        cmd.args([
-            "-p",
-            &prompt,
-            "--output-format",
-            "json",
-            "--permission-mode",
-            "acceptEdits",
-        ])
-        .current_dir(vault::dir())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-        if let Some(id) = &session {
-            cmd.args(["--resume", id]);
-        }
+        cmd.args(["-p", &prompt, "--output-format", "json"])
+            .args(&args)
+            .current_dir(vault::dir())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         let reply = match cmd.spawn() {
-            Ok(child) => run(child, &stop),
+            Ok(child) => run(child, &stop, timeout),
             Err(e) => Err(format!("Impossible de lancer claude : {e}")),
         };
         // l'interface a pu être fermée entre-temps : rien à faire dans ce cas
@@ -72,7 +85,7 @@ pub fn ask(prompt: String, session: Option<String>) -> Pending {
 }
 
 /// Attend la fin de `claude`, en le tuant s'il dépasse le délai ou si on annule.
-fn run(mut child: Child, stop: &AtomicBool) -> Reply {
+fn run(mut child: Child, stop: &AtomicBool, timeout: Duration) -> Reply {
     // les sorties sont lues en parallèle : un tube plein bloquerait `claude`
     let out = drain(child.stdout.take());
     let err = drain(child.stderr.take());
@@ -84,9 +97,9 @@ fn run(mut child: Child, stop: &AtomicBool) -> Reply {
                 let _ = child.kill();
                 return Err("Question annulée.".into());
             }
-            Ok(None) if start.elapsed() > TIMEOUT => {
+            Ok(None) if start.elapsed() > timeout => {
                 let _ = child.kill();
-                return Err(format!("Pas de réponse après {} s, abandon.", TIMEOUT.as_secs()));
+                return Err(format!("Pas de réponse après {} s, abandon.", timeout.as_secs()));
             }
             Ok(None) => thread::sleep(Duration::from_millis(100)),
             Err(e) => return Err(format!("claude : {e}")),
@@ -177,6 +190,6 @@ mod tests {
             .spawn()
             .unwrap();
         let stop = AtomicBool::new(true);
-        assert_eq!(run(child, &stop).unwrap_err(), "Question annulée.");
+        assert_eq!(run(child, &stop, TIMEOUT).unwrap_err(), "Question annulée.");
     }
 }

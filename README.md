@@ -22,6 +22,10 @@ Quand tu ne t'en sers pas, ses jambes poussent et il part se balader.
 - **Assistant** : `Ctrl+Entrée` envoie la question à [Claude Code](https://docs.claude.com/claude-code),
   lancé dans ton coffre. Il lit ton `CLAUDE.md`, garde le fil de la conversation et affiche
   ses réponses en Markdown.
+- **Brief du matin** : chaque jour à partir de 8 h, il fait sa veille tech sur le web
+  (Hacker News, GitHub Trending, Medium, blogs officiels, Reddit…), lit tes notes et ton code,
+  puis te présente les news utiles et des pistes d'amélioration pour tes projets. Le brief
+  est enregistré dans `Veille/AAAA-MM-JJ.md` et lu à voix haute si une voix est configurée.
 - **Toujours là** : une bulle au premier plan que tu déplaces où tu veux. Elle se lance
   à la connexion, et ne crée jamais de doublon (relancer le binaire réveille celui qui tourne).
 - **Vivant** : il cligne des yeux, réfléchit main au menton, lève les bras sur une erreur.
@@ -92,6 +96,9 @@ Désinstallation : `./install.sh --uninstall`.
 | `Ctrl+N` | Nouvelle conversation |
 | `Ctrl+P` ou pastille « Au premier plan » | Épingle la mascotte par-dessus toutes les fenêtres, ou la détache (choix mémorisé) |
 | `Ctrl+H` | Masque la mascotte ; `Super+I` la fait revenir |
+| `Ctrl+B` | Lance le brief tout de suite |
+
+Depuis un terminal : `badrequest --brief` prépare le brief, l'affiche, l'enregistre et le lit.
 | `Échap` | Annule la question en cours, sinon replie en bulle (la conversation est gardée) |
 | `Ctrl+Q` | Quitte |
 
@@ -104,10 +111,27 @@ Le coffre Obsidian est cherché, dans cet ordre :
    `./install.sh --vault "/chemin/vers/mon coffre"` ;
 3. `~/Documents/Obsidian Vault`.
 
-Les préférences modifiées depuis l'interface (comme l'épinglage) sont enregistrées dans
-`~/.config/badrequest/`.
+Les préférences sont de petits fichiers texte dans `~/.config/badrequest/` :
 
-Si Claude ne répond pas en 3 minutes, la question est abandonnée ; `Échap` l'annule avant.
+| Fichier | Contenu | Rôle |
+| --- | --- | --- |
+| `vault` | un chemin | Coffre Obsidian (voir ci-dessus) |
+| `pinned` | `true` / `false` | Au premier plan ou non (modifié par `Ctrl+P`) |
+| `brief_hour` | `8` | Heure à partir de laquelle le brief du jour est lancé |
+| `projects` | un chemin par ligne | Dossiers de code que le brief peut **lire** pour proposer des améliorations |
+| `voice` | une commande | Synthèse vocale : le texte arrive sur son entrée standard |
+
+Exemple de `voice` avec [Piper](https://github.com/OHF-Voice/piper1-gpl) (local, hors ligne),
+la voix rehaussée par ffmpeg pour un timbre plus jeune :
+
+```sh
+piper --model ~/.local/share/piper/fr_FR-siwis-medium.onnx --output-raw | ffmpeg -loglevel quiet -f s16le -ar 22050 -ac 1 -i - -af "asetrate=27500,aresample=22050,atempo=0.85" -f wav - | pw-play -
+```
+
+> **Le brief ne peut rien modifier** : Claude n'y a droit qu'à la lecture (coffre et dossiers
+> `projects`) et à la recherche web. C'est Badrequest qui enregistre le fichier du jour.
+> X (Twitter) demande une connexion : seules les publications publiques trouvées par la
+> recherche web peuvent apparaître.
 
 Pour tirer le meilleur de l'assistant, place un `CLAUDE.md` à la racine du coffre :
 [`examples/CLAUDE.md`](examples/CLAUDE.md) donne un point de départ (commandes `matin`,
@@ -125,7 +149,10 @@ src/
 ├── app.rs       interface : bulle, carte, conversation, raccourcis
 ├── avatar.rs    dessin vectoriel de Badrequest et de ses poses
 ├── pet.rs       vie de la bulle : inactivité, balades, scénarios
-├── claude.rs    appel de `claude -p` en arrière-plan
+├── claude.rs    appel de `claude -p` en arrière-plan (questions et brief)
+├── brief.rs     brief du matin : consigne, horaire, enregistrement, résumé parlé
+├── voice.rs     lecture à voix haute via la commande configurée
+├── config.rs    préférences dans ~/.config/badrequest
 ├── vault.rs     coffre Obsidian et écriture dans l'Inbox
 ├── instance.rs  instance unique via socket Unix
 └── theme.rs     palette

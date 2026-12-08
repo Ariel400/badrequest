@@ -29,6 +29,7 @@ impl Mood {
     pub fn status(self) -> &'static str {
         match self {
             Mood::Thinking => "Je réfléchis…",
+            Mood::Look => "Je fais ma veille…",
             Mood::Error => "Bad request : 400",
             _ => "Inbox et assistant",
         }
