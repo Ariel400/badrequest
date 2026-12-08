@@ -30,6 +30,11 @@ const TIMEOUT: Duration = Duration::from_secs(180);
 const BRIEF_TIMEOUT: Duration = Duration::from_secs(900);
 /// Outils du brief : lecture et recherche web uniquement, aucune modification ni commande.
 const BRIEF_TOOLS: &str = "Read Glob Grep WebSearch WebFetch";
+/// Le test des réglages doit répondre vite.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
+const PROBE: &str = "Réponds uniquement : ok";
+/// Réponse quand l'utilisateur annule : ce n'est pas une erreur.
+pub const CANCELLED: &str = "Question annulée.";
 /// Longueur maximale d'un message d'erreur affiché.
 const MAX_ERROR: usize = 300;
 
@@ -40,12 +45,18 @@ pub type Reply = Result<(String, String), String>;
 pub struct Pending {
     pub rx: Receiver<Reply>,
     cancel: Arc<AtomicBool>,
+    started: Instant,
 }
 
 impl Pending {
     /// Arrête l'assistant ; la réponse devient « Question annulée. ».
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    /// Secondes écoulées depuis le lancement.
+    pub fn elapsed(&self) -> u64 {
+        self.started.elapsed().as_secs()
     }
 }
 
@@ -91,6 +102,69 @@ pub fn brief(prompt: String, extra_dirs: Vec<String>) -> Pending {
         args.extend(["--add-dir".into(), dir]);
     }
     spawn_claude(prompt, args, BRIEF_TIMEOUT)
+}
+
+/// Vérifie qu'un assistant répond, avec les réglages du brouillon (`command` vide :
+/// Claude Code avec `model`).
+pub fn probe(command: &str, model: &str) -> Pending {
+    let command = command.trim();
+    if command.is_empty() {
+        let mut cmd = Command::new("claude");
+        cmd.args(["-p", PROBE, "--output-format", "json"])
+            .args(model_args(Some(model)));
+        return spawn(cmd, vault::dir(), None, PROBE_TIMEOUT, parse_reply);
+    }
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", command]);
+    spawn(cmd, vault::dir(), Some(PROBE.into()), PROBE_TIMEOUT, parse_text)
+}
+
+/// Ce que l'utilisateur peut faire pour corriger une erreur.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fix {
+    Settings,
+    Retry,
+}
+
+/// Traduit une erreur brute en une phrase simple, avec l'action qui la corrige.
+pub fn explain(raw: &str) -> (String, Option<Fix>) {
+    let low = raw.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
+    if has(&["coffre introuvable"]) {
+        (raw.replace(" (voir Réglages)", "") + ".", Some(Fix::Settings))
+    } else if has(&[
+        "api key",
+        "/login",
+        "not logged",
+        "log in",
+        "authenticat",
+        "unauthorized",
+        "401",
+        "ineligible",
+    ]) {
+        (
+            "L'assistant n'est pas connecté à son compte. Lance-le une fois dans un terminal pour te \
+             connecter, ou choisis-en un autre."
+                .into(),
+            Some(Fix::Settings),
+        )
+    } else if has(&["not found", "no such file", "code 127", "impossible de lancer"]) {
+        (
+            "L'assistant n'est pas installé : sa commande est introuvable.".into(),
+            Some(Fix::Settings),
+        )
+    } else if has(&["quota", "rate limit", "429", "usage limit", "overloaded"]) {
+        (
+            "L'assistant a atteint sa limite d'utilisation. Réessaie dans un moment.".into(),
+            Some(Fix::Retry),
+        )
+    } else if has(&["pas de réponse après"]) {
+        (format!("{raw} Le réseau est peut-être coupé."), Some(Fix::Retry))
+    } else if has(&["réponse vide"]) {
+        ("L'assistant n'a rien répondu.".into(), Some(Fix::Retry))
+    } else {
+        ("L'assistant a rencontré un problème.".into(), Some(Fix::Retry))
+    }
 }
 
 /// `--model <nom>` si le réglage `model` est renseigné (alias comme `sonnet`,
@@ -158,7 +232,11 @@ fn spawn(
         // l'interface a pu être fermée entre-temps : rien à faire dans ce cas
         let _ = tx.send(reply);
     });
-    Pending { rx, cancel }
+    Pending {
+        rx,
+        cancel,
+        started: Instant::now(),
+    }
 }
 
 /// Arrête le processus et tout son groupe (`sh -c` lance souvent d'autres programmes).
@@ -179,7 +257,7 @@ fn run(mut child: Child, stop: &AtomicBool, timeout: Duration, parse: fn(&str) -
             Ok(Some(status)) => break status,
             Ok(None) if stop.load(Ordering::Relaxed) => {
                 kill(&mut child);
-                return Err("Question annulée.".into());
+                return Err(CANCELLED.into());
             }
             Ok(None) if start.elapsed() > timeout => {
                 kill(&mut child);
@@ -248,6 +326,23 @@ fn failure_message(stdout: &str, stderr: &str, code: Option<i32>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explain_turns_raw_errors_into_actions() {
+        let login = explain("Error: Invalid API key · Please run /login");
+        assert_eq!(login.1, Some(Fix::Settings));
+        assert!(login.0.contains("pas connecté"));
+        assert_eq!(explain("sh: 1: gemini: not found").1, Some(Fix::Settings));
+        assert_eq!(
+            explain("Pas de réponse après 180 s, abandon.").1,
+            Some(Fix::Retry)
+        );
+        assert_eq!(
+            explain("Coffre introuvable : /x (voir Réglages)").0,
+            "Coffre introuvable : /x."
+        );
+        assert_eq!(explain("bizarre").1, Some(Fix::Retry));
+    }
 
     #[test]
     fn model_args_only_when_set() {

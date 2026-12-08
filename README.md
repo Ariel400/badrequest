@@ -97,17 +97,24 @@ Désinstallation : `./install.sh --uninstall`.
 | --- | --- |
 | `Super+I` ou clic sur la bulle | Ouvre la carte |
 | Glisser la bulle | La déplace (elle se balade ensuite autour de ce point) |
-| `Entrée` | Ajoute la ligne à `Inbox.md` |
-| `Ctrl+Entrée` | Pose la question à l'assistant |
+| `Entrée` | Ajoute la ligne à `Inbox.md` (confirmé par « Noté dans l'Inbox », la mascotte salue) |
+| `Ctrl+Z` | Juste après une note : l'annule (la ligne quitte l'Inbox et revient dans le champ) |
+| `Ctrl+Entrée` | Pose la question à l'assistant (on peut continuer à noter pendant qu'il réfléchit) |
+| `Échap` | Ferme les réglages, annule la question en cours, coupe la voix, sinon replie en bulle (la conversation est gardée) |
+| `F1` | Affiche ou masque les autres actions dans la barre du bas |
 | `Ctrl+N` | Nouvelle conversation |
-| `Ctrl+P` ou pastille « Au premier plan » | Épingle la mascotte par-dessus toutes les fenêtres, ou la détache (choix mémorisé) |
-| `Ctrl+,` ou pastille « Réglages » | Ouvre les réglages : assistant et modèle, coffre, heure du brief, projets, voix (`Ctrl+S` enregistre, `Échap` annule) |
-| `Ctrl+H` | Masque la mascotte ; `Super+I` la fait revenir |
 | `Ctrl+B` | Lance le brief tout de suite |
+| `Ctrl+Maj+C` | Copie la dernière réponse |
+| `Ctrl+P` ou pastille « Au premier plan » | Épingle la mascotte par-dessus toutes les fenêtres, ou la détache (choix mémorisé) |
+| `Ctrl+,` ou pastille « Réglages » | Ouvre les réglages : assistant (avec bouton « Tester »), coffre, heure du brief, et en avancé projets et voix (`Ctrl+S` enregistre, `Échap` annule) |
+| `Ctrl+H` | Masque la mascotte ; `Super+I` la fait revenir |
+| `Ctrl+Q` | Quitte |
+
+Toutes les actions de la barre du bas se cliquent aussi. Une erreur est expliquée en une
+phrase avec l'action qui la corrige (« Ouvrir les réglages », « Réessayer ») ; le message
+d'origine reste visible au survol de « Détail ».
 
 Depuis un terminal : `badrequest --brief` prépare le brief, l'affiche, l'enregistre et le lit.
-| `Échap` | Annule la question en cours, sinon replie en bulle (la conversation est gardée) |
-| `Ctrl+Q` | Quitte |
 
 ### Configuration
 

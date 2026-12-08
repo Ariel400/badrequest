@@ -1,11 +1,12 @@
-//! Écran « Réglages » de la carte : assistant, coffre, brief, projets, voix.
+//! Écran « Réglages » de la carte : assistant, coffre, brief, et en avancé projets et voix.
 //! Chaque réglage reste un petit fichier de `~/.config/badrequest/` (voir `config`).
 
 use eframe::egui::{self, Key, RichText};
 
 use crate::{
-    agent, brief, config,
-    theme::{self, chip, section, text_field},
+    agent::{self, Pending},
+    brief, config,
+    theme::{self, Tone, chip, section, text_field},
     vault, voice,
 };
 
@@ -43,6 +44,14 @@ impl Provider {
     }
 }
 
+/// Champ concerné par une erreur, pour l'afficher juste en dessous.
+#[derive(Clone, Copy, PartialEq)]
+enum Field {
+    Assistant,
+    Vault,
+    Save,
+}
+
 /// Brouillon des réglages, enregistré seulement sur « Enregistrer ».
 pub struct Settings {
     provider: Provider,
@@ -52,7 +61,11 @@ pub struct Settings {
     hour: u32,
     projects: String,
     voice: String,
-    error: Option<String>,
+    advanced: bool,
+    error: Option<(Field, String)>,
+    /// Test de l'assistant en cours, puis son résultat.
+    probe: Option<Pending>,
+    probed: Option<Result<(), String>>,
 }
 
 fn read(name: &str) -> String {
@@ -68,25 +81,38 @@ impl Settings {
             command,
             vault: vault::dir().display().to_string(),
             hour: brief::hour(),
-            projects: read("projects"),
+            // les commentaires du fichier sont ignorés à la lecture : on ne les montre pas
+            projects: read("projects")
+                .lines()
+                .filter(|l| !l.trim_start().starts_with('#'))
+                .collect::<Vec<_>>()
+                .join("\n"),
             voice: read("voice"),
+            advanced: false,
             error: None,
+            probe: None,
+            probed: None,
         }
     }
 
-    fn save(&mut self) -> Result<(), String> {
+    fn command(&self) -> &str {
+        match self.provider {
+            Provider::Claude => "",
+            _ => self.command.trim(),
+        }
+    }
+
+    fn save(&mut self) -> Result<(), (Field, String)> {
         let vault = self.vault.trim();
         if !std::path::Path::new(vault).is_dir() {
-            return Err(format!("Coffre introuvable : {vault}"));
+            return Err((Field::Vault, "Ce dossier n'existe pas.".into()));
         }
-        let command = match self.provider {
-            Provider::Claude => "",
-            _ if self.command.trim().is_empty() => return Err("Indique la commande de l'assistant.".into()),
-            _ => self.command.trim(),
-        };
+        if self.provider != Provider::Claude && self.command().is_empty() {
+            return Err((Field::Assistant, "Indique la commande de l'assistant.".into()));
+        }
         let hour = self.hour.to_string();
         [
-            ("agent", command),
+            ("agent", self.command()),
             ("model", self.model.trim()),
             ("vault", vault),
             ("brief_hour", &hour),
@@ -95,15 +121,79 @@ impl Settings {
         ]
         .into_iter()
         .try_for_each(|(name, value)| config::write(name, value))
-        .map_err(|e| format!("Réglages non enregistrés : {e}"))
+        .map_err(|e| (Field::Save, format!("Réglages non enregistrés : {e}")))
     }
 
-    /// Dessine l'écran ; `true` quand il faut le fermer (enregistré ou annulé).
-    pub fn show(&mut self, ui: &mut egui::Ui) -> bool {
+    /// Message d'erreur sous le champ `field`, s'il y en a un.
+    fn error_under(&self, ui: &mut egui::Ui, field: Field) {
+        if let Some((f, e)) = &self.error
+            && *f == field
+        {
+            ui.add_space(theme::GAP_S);
+            ui.label(RichText::new(e).size(theme::SIZE_SMALL).color(theme::RED));
+        }
+    }
+
+    /// Résultat du test de l'assistant.
+    fn probe_status(&mut self, ui: &mut egui::Ui) {
+        if let Some(p) = &self.probe {
+            match p.rx.try_recv() {
+                Ok(reply) => {
+                    self.probed = Some(reply.map(|_| ()).map_err(|e| agent::explain(&e).0));
+                    self.probe = None;
+                }
+                Err(_) => {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(200));
+                    ui.add(egui::Spinner::new().size(14.0).color(theme::ACCENT));
+                    ui.label(
+                        RichText::new(format!("Test en cours… {} s", p.elapsed()))
+                            .size(theme::SIZE_SMALL)
+                            .color(theme::SOFT),
+                    );
+                    return;
+                }
+            }
+        }
+        match &self.probed {
+            Some(Ok(())) => {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("L'assistant répond.")
+                            .size(theme::SIZE_SMALL)
+                            .color(theme::ONLINE),
+                    )
+                    .wrap(),
+                );
+            }
+            Some(Err(e)) => {
+                ui.add(egui::Label::new(RichText::new(e).size(theme::SIZE_SMALL).color(theme::RED)).wrap());
+            }
+            None => {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("Vérifie qu'il répond avant d'enregistrer.")
+                            .size(theme::SIZE_SMALL)
+                            .color(theme::SOFT),
+                    )
+                    .wrap(),
+                );
+            }
+        }
+    }
+
+    /// Dessine l'écran. `Some(true)` : enregistré ; `Some(false)` : annulé.
+    pub fn show(&mut self, ui: &mut egui::Ui) -> Option<bool> {
         let id = egui::Id::unique("settings");
+        ui.label(
+            RichText::new("Réglages")
+                .size(theme::SIZE_HEADING)
+                .strong()
+                .color(theme::TEXT),
+        );
         egui::ScrollArea::vertical()
-            .max_height(ui.available_height() - 44.0)
-            .auto_shrink([false, false])
+            .max_height(theme::SETTINGS_SCROLL)
+            .auto_shrink([false, true])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = theme::GAP_S;
                 section(
@@ -115,6 +205,7 @@ impl Settings {
                     for (p, label) in PROVIDERS {
                         if chip(ui, label, self.provider == p).clicked() && self.provider != p {
                             self.provider = p;
+                            self.probed = None;
                             match p {
                                 Provider::Gemini => self.command = agent::GEMINI.into(),
                                 Provider::Codex => self.command = agent::CODEX.into(),
@@ -129,9 +220,9 @@ impl Settings {
                         for (m, label) in MODELS {
                             if chip(ui, label, self.model == m).clicked() {
                                 self.model = m.into();
+                                self.probed = None;
                             }
                         }
-                        ui.add_space(theme::GAP_S);
                         text_field(
                             ui,
                             id.with("model"),
@@ -142,24 +233,40 @@ impl Settings {
                         );
                     });
                 } else {
-                    text_field(
+                    if text_field(
                         ui,
                         id.with("agent"),
                         &mut self.command,
                         "commande",
                         theme::SIZE_FIELD,
                         1,
-                    );
+                    )
+                    .changed()
+                    {
+                        self.probed = None;
+                    }
                     ui.add_space(theme::GAP_S);
-                    ui.label(
-                        RichText::new(
-                            "Reçoit la question sur l'entrée standard, répond sur la sortie. \
-                             Le modèle se choisit dans la commande (ex. -m gemini-2.5-pro).",
-                        )
-                        .size(theme::SIZE_SMALL)
-                        .color(theme::SOFT),
-                    );
+                    for line in [
+                        "Reçoit la question sur son entrée standard, répond sur sa sortie.",
+                        "Pour un autre modèle, ajoute-le à la commande, par exemple -m gemini-2.5-pro.",
+                    ] {
+                        ui.label(RichText::new(line).size(theme::SIZE_SMALL).color(theme::SOFT));
+                    }
                 }
+                ui.add_space(theme::GAP_S);
+                ui.horizontal(|ui| {
+                    let busy = self.probe.is_some();
+                    if ui
+                        .add_enabled_ui(!busy, |ui| chip(ui, "Tester", false))
+                        .inner
+                        .clicked()
+                    {
+                        self.probed = None;
+                        self.probe = Some(agent::probe(self.command(), self.model.trim()));
+                    }
+                    self.probe_status(ui);
+                });
+                self.error_under(ui, Field::Assistant);
 
                 section(
                     ui,
@@ -174,10 +281,14 @@ impl Settings {
                     theme::SIZE_FIELD,
                     1,
                 );
+                self.error_under(ui, Field::Vault);
 
                 section(ui, "Brief du matin", "Heure à partir de laquelle il est préparé.");
                 ui.horizontal(|ui| {
-                    if chip(ui, "  −  ", false).clicked() {
+                    if chip(ui, "  −  ", false)
+                        .on_hover_text("Une heure plus tôt")
+                        .clicked()
+                    {
                         self.hour = (self.hour + 23) % 24;
                     }
                     ui.label(
@@ -185,64 +296,81 @@ impl Settings {
                             .size(theme::SIZE_LABEL)
                             .color(theme::TEXT),
                     );
-                    if chip(ui, "  +  ", false).clicked() {
+                    if chip(ui, "  +  ", false)
+                        .on_hover_text("Une heure plus tard")
+                        .clicked()
+                    {
                         self.hour = (self.hour + 1) % 24;
                     }
                 });
 
-                section(
-                    ui,
-                    "Projets",
-                    "Dossiers de code que le brief peut lire, un par ligne.",
-                );
-                text_field(
-                    ui,
-                    id.with("projects"),
-                    &mut self.projects,
-                    "~/dev/mon-projet",
-                    theme::SIZE_FIELD,
-                    3,
-                );
-
-                section(
-                    ui,
-                    "Voix",
-                    "Commande de synthèse vocale (texte sur l'entrée standard). Vide : muet.",
-                );
-                ui.horizontal(|ui| {
-                    if chip(ui, "Écouter", false).clicked()
-                        && let Some(mut s) = voice::say_with(&self.voice, "Salut, c'est Badrequest !")
-                    {
-                        std::thread::spawn(move || s.wait());
-                    }
+                ui.add_space(theme::GAP_L);
+                let label = if self.advanced {
+                    "Masquer les réglages avancés"
+                } else {
+                    "Réglages avancés : projets, voix"
+                };
+                if chip(ui, label, false).clicked() {
+                    self.advanced = !self.advanced;
+                }
+                if self.advanced {
+                    section(
+                        ui,
+                        "Projets",
+                        "Dossiers de code que le brief peut lire, un par ligne.",
+                    );
                     text_field(
                         ui,
-                        id.with("voice"),
-                        &mut self.voice,
-                        "piper … | pw-play -",
+                        id.with("projects"),
+                        &mut self.projects,
+                        "~/dev/mon-projet",
                         theme::SIZE_FIELD,
-                        1,
+                        3,
                     );
-                });
+
+                    section(
+                        ui,
+                        "Voix",
+                        "Commande de synthèse vocale (texte sur l'entrée standard). Vide : muet.",
+                    );
+                    ui.horizontal(|ui| {
+                        if chip(ui, "Écouter", false).clicked()
+                            && let Some(mut s) = voice::say_with(&self.voice, "Salut, c'est Badrequest !")
+                        {
+                            std::thread::spawn(move || s.wait());
+                        }
+                        text_field(
+                            ui,
+                            id.with("voice"),
+                            &mut self.voice,
+                            "piper … | pw-play -",
+                            theme::SIZE_FIELD,
+                            1,
+                        );
+                    });
+                }
             });
 
-        if let Some(e) = &self.error {
-            ui.add_space(theme::GAP_S);
-            ui.label(RichText::new(e).size(theme::SIZE_SMALL).color(theme::RED));
-        }
-        ui.add_space(theme::GAP_M);
+        self.error_under(ui, Field::Save);
+        ui.add_space(theme::GAP_L);
         let save_key = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::S));
-        let action = theme::legend(ui, &[("Ctrl S", "Enregistrer"), ("Échap", "Annuler")]);
+        let action = theme::legend(
+            ui,
+            &[
+                ("Ctrl S", "Enregistrer", Tone::Primary),
+                ("Échap", "Annuler", Tone::Normal),
+            ],
+        );
         match (save_key, action) {
             (true, _) | (_, Some(0)) => match self.save() {
-                Ok(()) => true,
+                Ok(()) => Some(true),
                 Err(e) => {
                     self.error = Some(e);
-                    false
+                    None
                 }
             },
-            (_, Some(_)) => true,
-            _ => false,
+            (_, Some(_)) => Some(false),
+            _ => None,
         }
     }
 }

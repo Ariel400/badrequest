@@ -38,16 +38,22 @@ pub const TRANSITION: f32 = 0.2;
 
 // Texte
 pub const SIZE_TITLE: f32 = 17.0;
+pub const SIZE_HEADING: f32 = 20.0;
 pub const SIZE_LABEL: f32 = 14.0;
 pub const SIZE_INPUT: f32 = 18.0;
 pub const SIZE_FIELD: f32 = 14.0;
 pub const SIZE_SMALL: f32 = 12.5;
+pub const SIZE_KEY: f32 = 12.0;
 
 // Rayons : carte > champs et tuiles > pastilles > touches
 pub const RADIUS_CARD: u8 = 20;
 pub const RADIUS_TILE: u8 = 12;
 pub const RADIUS_CHIP: u8 = 10;
 pub const RADIUS_KEY: u8 = 6;
+
+/// Hauteurs maximales des zones qui défilent (au-delà, la carte ne grandit plus).
+pub const CHAT_SCROLL: f32 = 380.0;
+pub const SETTINGS_SCROLL: f32 = 640.0;
 
 /// Hauteur commune des pastilles et des champs compacts.
 pub const CONTROL_HEIGHT: f32 = 32.0;
@@ -137,27 +143,42 @@ pub fn section(ui: &mut egui::Ui, title: &str, help: &str) {
     ui.add_space(GAP_S);
 }
 
+/// Poids d'une entrée de la barre d'actions.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Tone {
+    Normal,
+    /// L'action principale du moment : touche allumée (accent).
+    Primary,
+    /// Indisponible pour l'instant (rien à envoyer…) : estompée, sans effet.
+    Off,
+}
+
 /// Touche de clavier dessinée, comme les invites de bouton des menus de console.
-pub fn keycap(ui: &mut egui::Ui, key: &str) {
+pub fn keycap(ui: &mut egui::Ui, key: &str, tone: Tone) {
+    let (fill, stroke, text) = match tone {
+        Tone::Primary => (ACCENT, ACCENT, WHITE),
+        Tone::Normal => (TILE_HI, BORDER, TEXT),
+        Tone::Off => (TILE, BORDER, SOFT.gamma_multiply(0.6)),
+    };
     egui::Frame::new()
-        .fill(TILE_HI)
-        .stroke(egui::Stroke::new(1.0, BORDER))
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0, stroke))
         .corner_radius(RADIUS_KEY)
         .inner_margin(egui::Margin::symmetric(7, 2))
         .show(ui, |ui| {
-            ui.label(RichText::new(key).size(11.5).strong().color(TEXT));
+            ui.label(RichText::new(key).size(SIZE_KEY).strong().color(text));
         });
 }
 
-/// Barre d'actions façon console : « touche + action », chaque entrée est cliquable.
-/// Renvoie l'indice de l'entrée cliquée.
-pub fn legend(ui: &mut egui::Ui, items: &[(&str, &str)]) -> Option<usize> {
+/// Barre d'actions façon console : « touche + action », chaque entrée est cliquable et
+/// nommée pour les lecteurs d'écran. Renvoie l'indice de l'entrée cliquée.
+pub fn legend(ui: &mut egui::Ui, items: &[(&str, &str, Tone)]) -> Option<usize> {
     let mut clicked = None;
     ui.horizontal_wrapped(|ui| {
         // `available_width` ne diminue pas dans une ligne qui se replie : on compte nous-mêmes
         let row = ui.available_width();
         let mut used = 0.0;
-        for (i, (key, action)) in items.iter().enumerate() {
+        for (i, &(key, action, tone)) in items.iter().enumerate() {
             // une entrée ne se coupe pas : on passe à la ligne si elle ne tient plus
             let width = |text: &str, size| {
                 ui.painter()
@@ -165,7 +186,7 @@ pub fn legend(ui: &mut egui::Ui, items: &[(&str, &str)]) -> Option<usize> {
                     .size()
                     .x
             };
-            let need = width(key, 12.0) + 14.0 + GAP_S + width(action, SIZE_SMALL) + 2.0;
+            let need = width(key, SIZE_KEY + 0.5) + 14.0 + GAP_S + width(action, SIZE_SMALL) + 2.0;
             if i > 0 && used + GAP_M + need > row {
                 ui.end_row();
                 used = 0.0;
@@ -174,19 +195,33 @@ pub fn legend(ui: &mut egui::Ui, items: &[(&str, &str)]) -> Option<usize> {
                 used += GAP_M;
             }
             used += need;
+            let label = if tone == Tone::Off {
+                SOFT.gamma_multiply(0.6)
+            } else if tone == Tone::Primary {
+                TEXT
+            } else {
+                SOFT
+            };
             let r = ui
                 .scope(|ui| {
                     ui.spacing_mut().item_spacing.x = GAP_S;
                     ui.horizontal(|ui| {
-                        keycap(ui, key);
-                        ui.label(RichText::new(*action).size(SIZE_SMALL).color(SOFT));
+                        keycap(ui, key, tone);
+                        ui.label(RichText::new(action).size(SIZE_SMALL).color(label));
                     })
                     .response
                 })
                 .inner
-                .interact(egui::Sense::click())
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            if r.hovered() {
+                .interact(if tone == Tone::Off {
+                    egui::Sense::hover()
+                } else {
+                    egui::Sense::click()
+                });
+            r.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, tone != Tone::Off, format!("{action} ({key})"))
+            });
+            if tone != Tone::Off && r.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 ui.painter().rect_stroke(
                     r.rect.expand(3.0),
                     RADIUS_KEY,
