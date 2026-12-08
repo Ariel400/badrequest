@@ -18,12 +18,10 @@ use crate::{
 /// Taille de la bulle repliée.
 pub const BUBBLE: [f32; 2] = [120.0, 136.0];
 /// Carte ouverte, sans conversation.
-pub const CARD: [f32; 2] = [640.0, 145.0];
+pub const CARD: [f32; 2] = [640.0, 190.0];
 /// Carte ouverte, avec conversation.
 const CHAT: [f32; 2] = [640.0, 560.0];
 
-const HINT: &str = "Entrée : noter · Ctrl+Entrée : demander · Ctrl+N : nouvelle discussion · Échap : réduire";
-const HINT_BUSY: &str = "Échap : annuler la question";
 /// Marge entre la fenêtre et les bords de l'écran.
 const MARGIN: f32 = 8.0;
 
@@ -227,10 +225,10 @@ impl App {
     fn card(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let frame = egui::Frame::new()
-            .fill(theme::CARD)
-            .stroke(egui::Stroke::new(1.0, theme::CARD_BORDER))
-            .corner_radius(14.0)
-            .inner_margin(egui::Margin::symmetric(18, 16));
+            .fill(theme::GLASS)
+            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .corner_radius(20.0)
+            .inner_margin(egui::Margin::symmetric(22, 18));
 
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -238,22 +236,22 @@ impl App {
                 frame.show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     self.header(ui);
-                    ui.add_space(10.0);
+                    ui.add_space(14.0);
                     if !self.turns.is_empty() {
                         self.conversation(ui);
                     }
                     self.input(ui, &ctx);
-                    ui.add_space(10.0);
-                    let (msg, color) = match (&self.error, self.pending.is_some()) {
-                        (Some(e), _) => (e.as_str(), theme::RED),
-                        (None, true) => (HINT_BUSY, theme::DIM),
-                        (None, false) => (HINT, theme::DIM),
-                    };
-                    ui.label(RichText::new(msg).size(11.5).color(color));
+                    if let Some(e) = &self.error {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(e).size(12.5).color(theme::RED));
+                    }
+                    ui.add_space(12.0);
+                    self.prompts(ui);
                 });
             });
     }
 
+    /// En-tête façon barre de console : avatar, nom, état avec pastille, heure à droite.
     fn header(&self, ui: &mut egui::Ui) {
         let mood = self.mood();
         ui.horizontal(|ui| {
@@ -266,64 +264,102 @@ impl App {
                     arms: false,
                 },
             );
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             ui.vertical(|ui| {
-                ui.add_space(4.0);
-                ui.label(RichText::new("Badrequest").size(15.0).color(theme::TEXT));
-                ui.label(RichText::new(mood.status()).size(12.0).color(theme::SOFT));
+                ui.add_space(3.0);
+                ui.label(RichText::new("Badrequest").size(17.0).strong().color(theme::TEXT));
+                ui.horizontal(|ui| {
+                    let t = ui.input(|i| i.time) as f32;
+                    let dot = match mood {
+                        Mood::Thinking => theme::ACCENT.gamma_multiply(0.55 + 0.45 * (t * 4.0).sin().abs()),
+                        Mood::Error => theme::RED,
+                        _ => theme::ONLINE,
+                    };
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                    ui.painter().circle_filled(r.center(), 3.5, dot);
+                    ui.label(RichText::new(mood.status()).size(12.5).color(theme::SOFT));
+                });
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                let now = chrono::Local::now();
+                ui.label(
+                    RichText::new(now.format("%H:%M").to_string())
+                        .size(15.0)
+                        .color(theme::SOFT),
+                );
+                // l'heure change au plus tard dans une minute
+                let secs = 60 - u64::from(chrono::Timelike::second(&now));
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs(secs));
             });
         });
     }
 
     fn conversation(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical()
-            .max_height(ui.available_height() - 70.0)
+            .max_height(ui.available_height() - 110.0)
             .stick_to_bottom(true)
-            .auto_shrink([false, true])
+            .auto_shrink([false, false]) // occupe la hauteur : la saisie reste en bas
             .show(ui, |ui| {
                 for turn in &self.turns {
-                    ui.label(
-                        RichText::new(format!("› {}", turn.question))
-                            .size(13.0)
-                            .color(theme::SOFT),
-                    );
-                    ui.add_space(4.0);
-                    match &turn.answer {
-                        None => {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                ui.label(RichText::new("Je réfléchis…").color(theme::SOFT));
-                            });
+                    ui.label(RichText::new(&turn.question).size(13.0).color(theme::SOFT));
+                    ui.add_space(6.0);
+                    let (fill, stroke) = match &turn.answer {
+                        Some(Err(_)) => (theme::RED.gamma_multiply(0.12), theme::RED.gamma_multiply(0.4)),
+                        _ => (theme::TILE, theme::BORDER),
+                    };
+                    tile(fill, stroke).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        match &turn.answer {
+                            None => {
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::Spinner::new().color(theme::ACCENT));
+                                    ui.label(RichText::new("Je réfléchis…").color(theme::SOFT));
+                                });
+                            }
+                            Some(Ok(text)) => {
+                                CommonMarkViewer::new().show(ui, &mut self.md, text);
+                            }
+                            Some(Err(e)) => {
+                                ui.label(RichText::new(e).color(theme::RED));
+                            }
                         }
-                        Some(Ok(text)) => {
-                            CommonMarkViewer::new().show(ui, &mut self.md, text);
-                        }
-                        Some(Err(e)) => {
-                            ui.label(RichText::new(format!("Erreur : {e}")).color(theme::RED));
-                        }
-                    }
-                    ui.add_space(14.0);
+                    });
+                    ui.add_space(16.0);
                 }
             });
-        ui.separator();
-        ui.add_space(6.0);
+        ui.add_space(4.0);
     }
 
+    /// Champ de saisie : tuile de verre, liseré d'accent quand il a le focus.
     fn input(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let busy = self.pending.is_some();
+        let id = egui::Id::unique("input");
+        let focus = ctx.animate_bool_with_time(id, ctx.memory(|m| m.has_focus(id)), theme::TRANSITION);
+        let stroke = egui::Stroke::new(1.0 + focus * 0.5, lerp_color(theme::BORDER, theme::ACCENT, focus));
         let hint = if self.turns.is_empty() {
             "Une idée, une tâche… ou une question"
         } else {
             "Ta réponse…"
         };
-        let edit = ui.add_enabled(
-            !busy,
-            egui::TextEdit::singleline(&mut self.text)
-                .hint_text(hint)
-                .font(egui::FontId::proportional(19.0))
-                .frame(egui::Frame::NONE)
-                .desired_width(f32::INFINITY),
-        );
+
+        let edit = egui::Frame::new()
+            .fill(theme::TILE)
+            .stroke(stroke)
+            .corner_radius(12.0)
+            .inner_margin(egui::Margin::symmetric(14, 10))
+            .show(ui, |ui| {
+                ui.add_enabled(
+                    !busy,
+                    egui::TextEdit::singleline(&mut self.text)
+                        .id(id)
+                        .hint_text(RichText::new(hint).color(theme::SOFT))
+                        .font(egui::FontId::proportional(18.0))
+                        .frame(egui::Frame::NONE)
+                        .desired_width(f32::INFINITY),
+                )
+            })
+            .inner;
         if !busy {
             edit.request_focus();
         }
@@ -333,6 +369,53 @@ impl App {
             self.submit(ctx, ctrl);
         }
     }
+
+    /// Barre d'aide façon console : touches dessinées suivies de l'action.
+    fn prompts(&self, ui: &mut egui::Ui) {
+        let items: &[(&str, &str)] = if self.pending.is_some() {
+            &[("Échap", "Annuler")]
+        } else {
+            &[
+                ("Entrée", "Noter"),
+                ("Ctrl ⏎", "Demander"),
+                ("Ctrl N", "Nouvelle"),
+                ("Échap", "Réduire"),
+            ]
+        };
+        ui.horizontal_wrapped(|ui| {
+            for (i, (key, action)) in items.iter().enumerate() {
+                if i > 0 {
+                    ui.add_space(12.0);
+                }
+                keycap(ui, key);
+                ui.label(RichText::new(*action).size(12.5).color(theme::SOFT));
+            }
+        });
+    }
+}
+
+fn tile(fill: egui::Color32, stroke: egui::Color32) -> egui::Frame {
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0, stroke))
+        .corner_radius(12.0)
+        .inner_margin(egui::Margin::symmetric(14, 12))
+}
+
+/// Touche de clavier dessinée, comme les invites de bouton des menus de console.
+fn keycap(ui: &mut egui::Ui, key: &str) {
+    egui::Frame::new()
+        .fill(theme::TILE_HI)
+        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::symmetric(7, 2))
+        .show(ui, |ui| {
+            ui.label(RichText::new(key).size(11.5).strong().color(theme::TEXT));
+        });
+}
+
+fn lerp_color(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
+    egui::Color32::from(egui::Rgba::from(a) * (1.0 - t) + egui::Rgba::from(b) * t)
 }
 
 impl eframe::App for App {

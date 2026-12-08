@@ -48,6 +48,7 @@ fn main() -> eframe::Result {
         "badrequest",
         options,
         Box::new(move |cc| {
+            theme::apply(&cc.egui_ctx);
             let app = App::new(expanded);
             if let Some(listener) = listener {
                 instance::listen(listener, app.wake_flag(), cc.egui_ctx.clone());

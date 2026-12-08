@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use eframe::egui::{self, Color32, Painter, Pos2, Stroke, pos2, vec2};
 
-use crate::theme::{CARD, CORAL, INK, RIM, TEXT, WHITE};
+use crate::theme::{CORAL, EYE, INK, RIM, TEXT, WHITE};
 
 /// Ce que ressent / fait Badrequest ; pilote les yeux, la bouche et la pose des bras.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,16 +128,16 @@ impl Pen {
             if mood == Mood::Error {
                 let k = 9.0 * self.s;
                 self.painter
-                    .line_segment([c - vec2(k, k), c + vec2(k, k)], self.stroke(5.0, CARD));
+                    .line_segment([c - vec2(k, k), c + vec2(k, k)], self.stroke(5.0, EYE));
                 self.painter
-                    .line_segment([c + vec2(-k, k), c + vec2(k, -k)], self.stroke(5.0, CARD));
+                    .line_segment([c + vec2(-k, k), c + vec2(k, -k)], self.stroke(5.0, EYE));
             } else if blink {
                 let k = vec2(15.0 * self.s, 0.0);
-                self.painter.line_segment([c - k, c + k], self.stroke(5.0, CARD));
+                self.painter.line_segment([c - k, c + k], self.stroke(5.0, EYE));
             } else {
                 self.painter
-                    .circle(c, 13.0 * self.s, WHITE, self.stroke(6.0, CARD));
-                self.painter.circle_filled(c + look * self.s, 4.0 * self.s, CARD);
+                    .circle(c, 13.0 * self.s, WHITE, self.stroke(6.0, EYE));
+                self.painter.circle_filled(c + look * self.s, 4.0 * self.s, EYE);
             }
         }
     }
@@ -150,7 +150,7 @@ impl Pen {
             (26.0, 34.0, 28.0)
         };
         let curve = bezier(self.p(-14.0, y0), self.p(0.0, yc), self.p(14.0, y1));
-        self.painter.line(curve, self.stroke(4.0, CARD));
+        self.painter.line(curve, self.stroke(4.0, EYE));
     }
 
     /// Un « z » qui s'envole et s'efface pendant la sieste.
