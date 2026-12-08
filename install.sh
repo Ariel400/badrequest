@@ -8,6 +8,8 @@
 #
 # Usage : ./install.sh                  installe ou met à jour
 #         ./install.sh --vault <chemin>  idem, en indiquant le coffre Obsidian
+#         ./install.sh --model <modèle>  idem, en choisissant le modèle Claude (sonnet, opus,
+#                                        haiku ou un nom complet ; vide = défaut de Claude Code)
 #         ./install.sh --uninstall       désinstalle
 set -euo pipefail
 
@@ -88,18 +90,24 @@ remove_shortcut() {
   fi
 }
 
-VAULT=""
-case "${1:-}" in
-  --vault)
-    [[ -n "${2:-}" ]] || { echo "Usage : $0 --vault <chemin du coffre>" >&2; exit 1; }
-    VAULT=$(realpath -m -- "$2")
-    [[ -d "$VAULT" ]] || { echo "Coffre introuvable : $VAULT" >&2; exit 1; }
-    ;;
-  --uninstall | "") ;;
-  *) echo "Option inconnue : $1 (voir l'en-tête du script)" >&2; exit 1 ;;
-esac
+VAULT="" MODEL="" UNINSTALL=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --vault)
+      [[ -n "${2:-}" ]] || { echo "Usage : $0 --vault <chemin du coffre>" >&2; exit 1; }
+      VAULT=$(realpath -m -- "$2")
+      [[ -d "$VAULT" ]] || { echo "Coffre introuvable : $VAULT" >&2; exit 1; }
+      shift 2 ;;
+    --model)
+      [[ $# -ge 2 ]] || { echo "Usage : $0 --model <modèle>  (\"\" pour le défaut)" >&2; exit 1; }
+      MODEL="$2"; MODEL_SET=1
+      shift 2 ;;
+    --uninstall) UNINSTALL=1; shift ;;
+    *) echo "Option inconnue : $1 (voir l'en-tête du script)" >&2; exit 1 ;;
+  esac
+done
 
-if [[ "${1:-}" == "--uninstall" ]]; then
+if [[ -n "$UNINSTALL" ]]; then
   pkill -x badrequest 2>/dev/null || true
   rm -f "$BIN" "$AUTOSTART" "$LAUNCHER" "$ICONS/scalable/apps/badrequest.svg" "$ICONS/256x256/apps/badrequest.png"
   rm -rf "$CONFIG"
@@ -116,6 +124,16 @@ if [[ -n "$VAULT" ]]; then
   mkdir -p "$CONFIG"
   printf '%s\n' "$VAULT" > "$CONFIG/vault"
   echo "Coffre configuré : $VAULT"
+fi
+if [[ -n "${MODEL_SET:-}" ]]; then
+  mkdir -p "$CONFIG"
+  if [[ -n "$MODEL" ]]; then
+    printf '%s\n' "$MODEL" > "$CONFIG/model"
+    echo "Modèle configuré : $MODEL"
+  else
+    rm -f "$CONFIG/model"
+    echo "Modèle : défaut de Claude Code"
+  fi
 fi
 install -Dm755 target/release/badrequest "$BIN"
 

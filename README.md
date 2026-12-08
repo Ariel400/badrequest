@@ -116,6 +116,7 @@ Les préférences sont de petits fichiers texte dans `~/.config/badrequest/` :
 | Fichier | Contenu | Rôle |
 | --- | --- | --- |
 | `vault` | un chemin | Coffre Obsidian (voir ci-dessus) |
+| `model` | `sonnet`, `opus`, `haiku` ou un nom complet | Modèle Claude des questions et du brief (`./install.sh --model …`). Absent : modèle par défaut de Claude Code |
 | `pinned` | `true` / `false` | Au premier plan ou non (modifié par `Ctrl+P`) |
 | `brief_hour` | `8` | Heure à partir de laquelle le brief du jour est lancé |
 | `projects` | un chemin par ligne | Dossiers de code que le brief peut **lire** pour proposer des améliorations |

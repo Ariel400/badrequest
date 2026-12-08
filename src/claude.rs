@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::vault;
+use crate::{config, vault};
 
 /// Au-delà, on abandonne une question : `claude` est sans doute bloqué (réseau, quota…).
 const TIMEOUT: Duration = Duration::from_secs(180);
@@ -62,6 +62,15 @@ pub fn brief(prompt: String, extra_dirs: Vec<String>) -> Pending {
     spawn(prompt, args, BRIEF_TIMEOUT)
 }
 
+/// `--model <nom>` si le réglage `model` est renseigné (alias comme `sonnet`,
+/// ou nom complet) ; sinon Claude Code garde son modèle par défaut.
+fn model_args(setting: Option<&str>) -> Vec<String> {
+    match setting.map(str::trim) {
+        Some(m) if !m.is_empty() => vec!["--model".into(), m.into()],
+        _ => vec![],
+    }
+}
+
 fn spawn(prompt: String, args: Vec<String>, timeout: Duration) -> Pending {
     let (tx, rx) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
@@ -69,6 +78,7 @@ fn spawn(prompt: String, args: Vec<String>, timeout: Duration) -> Pending {
     thread::spawn(move || {
         let mut cmd = Command::new("claude");
         cmd.args(["-p", &prompt, "--output-format", "json"])
+            .args(model_args(config::read("model").as_deref()))
             .args(&args)
             .current_dir(vault::dir())
             .stdin(Stdio::null())
@@ -156,6 +166,13 @@ fn failure_message(stdout: &str, stderr: &str, code: Option<i32>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_args_only_when_set() {
+        assert_eq!(model_args(Some("sonnet\n")), ["--model", "sonnet"]);
+        assert!(model_args(Some("  ")).is_empty());
+        assert!(model_args(None).is_empty());
+    }
 
     #[test]
     fn parses_success_error_and_garbage() {
