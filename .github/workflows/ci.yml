@@ -4,11 +4,25 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, edited]
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Avec « Squash and merge », le titre de la PR devient le message du commit sur main.
+  pr-title:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Titre au format Conventional Commits
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          printf '%s\n' "$TITLE" > "$RUNNER_TEMP/msg"
+          sh .githooks/commit-msg "$RUNNER_TEMP/msg"
+
   check:
     runs-on: ubuntu-latest
     steps:

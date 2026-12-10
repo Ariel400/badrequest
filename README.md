@@ -197,6 +197,18 @@ cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test
 
 La CI GitHub Actions vérifie le format, clippy et les tests à chaque push.
 
+## Contribuer
+
+Les contributions sont les bienvenues : bugs, tests sur d'autres bureaux (KDE, Sway,
+Hyprland…), idées, documentation.
+
+- Un bug ou une idée : ouvre une [issue](https://github.com/Ariel400/badrequest/issues/new/choose).
+- Du code : lis [CONTRIBUTING.md](CONTRIBUTING.md) (installation, coffre de test, style,
+  pull requests). Les issues [`good first issue`](https://github.com/Ariel400/badrequest/labels/good%20first%20issue)
+  sont un bon début.
+
+Tout le monde suit le [code de conduite](CODE_OF_CONDUCT.md).
+
 ## Limites connues
 
 - Les balades restent dans l'écran où il se trouve, en supposant des écrans de même taille
