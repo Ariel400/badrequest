@@ -1,0 +1,16 @@
+#!/bin/sh
+# Message de commit au format Conventional Commits : « type(portée facultative): description ».
+# Exemples : « fix(pet): balade bornée à l'écran courant », « feat: historique des conversations ».
+first=$(head -n1 "$1")
+case "$first" in Merge\ *|Revert\ *|fixup!\ *|squash!\ *) exit 0 ;; esac
+types='feat|fix|docs|style|refactor|perf|test|ci|chore|build'
+if ! printf '%s\n' "$first" | grep -Eq "^($types)(\([a-z0-9_-]+\))?!?: .+"; then
+  echo "✗ Message refusé : « $first »" >&2
+  echo "  Format attendu : type(portée): description — types : ${types}" >&2
+  echo "  Exemple : fix(vault): coffre introuvable signalé clairement" >&2
+  exit 1
+fi
+if [ "$(printf '%s' "$first" | wc -m)" -gt 72 ]; then
+  echo "✗ Première ligne trop longue (72 caractères max)." >&2
+  exit 1
+fi
