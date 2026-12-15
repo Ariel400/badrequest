@@ -1,0 +1,6 @@
+#!/bin/sh
+# Mêmes vérifications que la CI, avant chaque commit (les tests restent à la CI : trop lents ici).
+# Activer : git config core.hooksPath .githooks — contourner une fois : git commit --no-verify
+set -e
+cargo fmt --check || { echo "✗ Format : lance « cargo fmt » puis recommite." >&2; exit 1; }
+cargo clippy --all-targets --quiet -- -D warnings || { echo "✗ Clippy : corrige les avertissements ci-dessus." >&2; exit 1; }

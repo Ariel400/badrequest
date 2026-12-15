@@ -1,0 +1,44 @@
+name: Bug
+description: Quelque chose ne marche pas comme prévu
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: Que se passe-t-il ?
+      description: Ce que tu as fait, ce que tu attendais, ce qui s'est passé.
+      placeholder: "1. J'appuie sur Super+I\n2. …\nAttendu : …\nObtenu : …"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "Commit installé (`git rev-parse --short HEAD` dans ton clone)"
+    validations:
+      required: true
+  - type: input
+    id: desktop
+    attributes:
+      label: Distribution et bureau
+      placeholder: "Ubuntu 24.04, GNOME"
+    validations:
+      required: true
+  - type: dropdown
+    id: session
+    attributes:
+      label: Session
+      options: [Wayland, X11, Je ne sais pas]
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Assistant utilisé
+      options: [Claude Code, Gemini CLI, Codex, Autre commande, Aucun / pas concerné]
+  - type: textarea
+    id: logs
+    attributes:
+      label: Message d'erreur ou sortie du terminal
+      description: "Lance `badrequest` depuis un terminal pour voir les messages. Retire toute information personnelle (chemins, contenu de tes notes)."
+      render: text
